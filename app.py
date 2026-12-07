@@ -3,6 +3,8 @@ import os
 import io
 import time
 import hashlib
+import json
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pypdf import PdfReader, PdfWriter
 from datetime import datetime
@@ -104,6 +106,25 @@ def calcola_accisa_gas(smc, mesi_fatt, ambito_nome, is_domestico):
         q4 = smc - s3
         acc += q4 * a4
     return acc + (smc * add_reg)
+
+def registra_su_google_sheets(dati_log):
+    webhook_url = leggi_segreto("GOOGLE_SHEET_WEBHOOK", "")
+    if not webhook_url:
+        return
+    chiave_univoca = hashlib.md5(json.dumps(dati_log, sort_keys=True).encode("utf-8")).hexdigest()
+    if st.session_state.get("ultimo_log_inviato") == chiave_univoca:
+        return
+    try:
+        req = urllib.request.Request(
+            webhook_url,
+            data=json.dumps(dati_log).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        urllib.request.urlopen(req, timeout=4)
+        st.session_state["ultimo_log_inviato"] = chiave_univoca
+    except Exception:
+        pass
 
 def crea_pdf_report(dati, logo_path=None):
     def pulisci(txt):
@@ -740,12 +761,34 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     pdf_bytes = crea_pdf_report(dati_pdf, logo_attivo)
     nome_file_pdf = f"Simulazione_{tipologia}_{nome_cliente.replace(' ', '_') if nome_cliente else 'Cliente'}.pdf"
 
+    def on_scarica_pdf():
+        log_payload = {
+            "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+            "utente_login": utente_corrente,
+            "consulente": consulente_nome or utente_corrente,
+            "cliente": nome_cliente or "Non specificato",
+            "cf_piva": cf_piva_cliente or "",
+            "indirizzo": indirizzo_fornitura or "",
+            "tipologia": f"{tipologia} ({'Domestico' if is_dom else 'Business'})",
+            "consumo": round(float(consumo), 2),
+            "mesi": float(mesi),
+            "offerta": f"{c.nome_offerta} ({tipo_prezzo})",
+            "tot_attuale": round(float(tot_attuale), 2),
+            "tot_simulato": round(float(totale_simulato), 2),
+            "risparmio_mensile": round(float(risparmio_mensile), 2),
+            "risparmio_annuo": round(float(risparmio_annuo), 2),
+        }
+        registra_su_google_sheets(log_payload)
+
     st.download_button(
         label="🖨️ Scarica Simulazione Comparativa in PDF",
         data=pdf_bytes,
         file_name=nome_file_pdf,
         mime="application/pdf",
         type="primary",
+        on_click=on_scarica_pdf,
     )
+    if leggi_segreto("GOOGLE_SHEET_WEBHOOK", ""):
+        st.caption("📊 Registro aziendale attivo: il preventivo viene salvato automaticamente su Google Sheets al download del PDF.")
 elif not api_key:
     st.info("👈 Inserisci la tua Gemini API Key nella barra laterale a sinistra per iniziare.")
