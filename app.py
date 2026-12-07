@@ -460,13 +460,14 @@ if file_bolletta and cte_scelta and api_key:
             prompt_bolletta = (
                 "Analizza visivamente lo SCONTRINO DELL'ENERGIA e il riepilogo fiscale di questa bolletta italiana. "
                 "Separa le voci esattamente in questo modo (in Euro, al netto di IVA): "
+                "ATTENZIONE: non duplicare mai lo stesso importo su due voci diverse. Estrai dal dettaglio dello Scontrino dell'Energia e Riepilogo Fiscale (in Euro, netto IVA): "
                 "1) spesa_materia_attuale: SOLO la quota consumi della vendita energia/gas (materia prima variabile, ESCLUSA la commercializzazione fissa); "
-                "2) spesa_quota_fissa_vendita_attuale: SOLO la quota fissa di vendita / commercializzazione (PCV o QVD) del periodo fatturato; "
-                "3) spesa_trasporto_attuale: la spesa per trasporto, gestione contatore e oneri di sistema (ESCLUSA la quota potenza se separata); "
-                "4) spesa_oneri_attuale: 0 se gia inclusi in spesa_trasporto_attuale, altrimenti gli oneri di sistema separati; "
-                "5) spesa_quota_potenza_attuale: SOLO la quota potenza (kW impegnati) del periodo fatturato per la luce (0 se gas); "
-                "6) spesa_accise_attuale: SOLO l'importo delle accise e addizionali regionali; "
-                "7) spesa_iva_attuale: SOLO l'importo dell'IVA (10% o 22%); "
+                "2) spesa_quota_fissa_vendita_attuale: SOLO la quota fissa di vendita / commercializzazione (PCV o QVD) del periodo fatturato (0 se non distinguibile); "
+                "3) spesa_trasporto_attuale: la spesa per trasporto, gestione contatore e oneri di sistema (ESCLUSA la quota potenza); "
+                "4) spesa_oneri_attuale: 0 (gia incluso in spesa_trasporto_attuale); "
+                "5) spesa_quota_potenza_attuale: SOLO la quota potenza (kW impegnati) per la luce (0 se gas); "
+                "6) spesa_accise_attuale: SOLO le accise e addizionali regionali (se nello scontrino c'e solo la riga unica 'Accisa e IVA', metti qui le accise e metti l'IVA in spesa_iva_attuale, oppure metti tutto il blocco in spesa_iva_attuale e 0 qui); "
+                "7) spesa_iva_attuale: l'importo dell'IVA della bolletta (10% o 22%); "
                 "8) canone_rai_attuale: Canone TV/RAI se addebitato (altrimenti 0); "
                 "9) totale_bolletta_attuale: totale complessivo della bolletta. "
                 "Estrai inoltre: intestatario, cf_piva, tipologia ('Luce' o 'Gas'), uso, regione, indirizzo_fornitura completo, "
@@ -539,10 +540,34 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         att_fissa_vendita = st.number_input("2. Quota Fissa Vendita / Comm. attuale (€)", value=float(getattr(b, "spesa_quota_fissa_vendita_attuale", 0.0)))
         att_trasporto_oneri = st.number_input("3. Trasporto, Contatore e Oneri attuali (€)", value=float(b.spesa_trasporto_attuale + b.spesa_oneri_attuale))
         att_potenza = st.number_input("4. Quota Potenza attuale (€)", value=float(getattr(b, "spesa_quota_potenza_attuale", 0.0)))
-        att_accise = st.number_input("5. Accise e Imposte attuali (€)", value=float(b.spesa_accise_attuale))
-        att_iva = st.number_input("6. IVA attuale (€)", value=float(b.spesa_iva_attuale))
-        att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=float(getattr(b, "canone_rai_attuale", 0.0)))
-        tot_attuale = st.number_input("Totale bolletta attuale (€)", value=float(b.totale_bolletta_attuale))
+        acc_estratta = float(b.spesa_accise_attuale)
+        iva_estratta = float(b.spesa_iva_attuale)
+        can_estratto = float(getattr(b, "canone_rai_attuale", 0.0))
+        tot_estratto = float(b.totale_bolletta_attuale)
+
+        # Se nello scontrino c'era la voce unica 'Accisa e IVA' (tutta finita in iva_estratta o acc_estratta) oppure IVA=0:
+        imponibile_base_att = float(b.spesa_materia_attuale) + float(getattr(b, "spesa_quota_fissa_vendita_attuale", 0.0)) + float(b.spesa_trasporto_attuale + b.spesa_oneri_attuale) + float(getattr(b, "spesa_quota_potenza_attuale", 0.0))
+        diff_totale = round(tot_estratto - imponibile_base_att - can_estratto, 2)
+
+        if iva_estratta == 0.0 and diff_totale > 0:
+            if acc_estratta > 0 and diff_totale > acc_estratta:
+                iva_estratta = round(diff_totale - acc_estratta, 2)
+            elif acc_estratta == 0.0:
+                aliq_stima = 0.10 if "domestico" in b.uso.lower() else 0.22
+                imponibile_con_accise = round((tot_estratto - can_estratto) / (1.0 + aliq_stima), 2)
+                acc_estratta = max(0.0, round(imponibile_con_accise - imponibile_base_att, 2))
+                iva_estratta = round((tot_estratto - can_estratto) - imponibile_con_accise, 2)
+        elif acc_estratta == 0.0 and iva_estratta > 0 and round(imponibile_base_att + iva_estratta + can_estratto, 2) == round(tot_estratto, 2):
+            # L'intero blocco 'Accisa e IVA' era finito in iva_estratta: scorpora Accisa e IVA
+            aliq_stima = 0.10 if "domestico" in b.uso.lower() else 0.22
+            imponibile_con_accise = round((tot_estratto - can_estratto) / (1.0 + aliq_stima), 2)
+            acc_estratta = max(0.0, round(imponibile_con_accise - imponibile_base_att, 2))
+            iva_estratta = round((tot_estratto - can_estratto) - imponibile_con_accise, 2)
+
+        att_accise = st.number_input("5. Accise e Imposte attuali (€)", value=acc_estratta)
+        att_iva = st.number_input("6. IVA attuale (€)", value=iva_estratta)
+        att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=can_estratto)
+        tot_attuale = st.number_input("Totale bolletta attuale (€)", value=tot_estratto)
 
     with c3:
         st.markdown(f"**Offerta Proposta: {c.nome_offerta}**")
