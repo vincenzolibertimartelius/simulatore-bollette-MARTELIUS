@@ -24,6 +24,8 @@ def leggi_utenti():
 st.set_page_config(page_title="Simulatore Bollette AI - Martelius", page_icon="⚡", layout="wide")
 
 class DatiBolletta(BaseModel):
+    intestatario: str
+    cf_piva: str
     tipologia: str
     uso: str
     regione: str
@@ -90,17 +92,17 @@ def crea_pdf_report(dati, logo_path=None):
         pdf.set_xy(55, y_start + 1)
         pdf.set_font("Helvetica", "B", 15)
         pdf.set_text_color(20, 60, 120)
-        pdf.cell(0, 7, "SIMULAZIONE COMPARATIVA FORNITURA", ln=True, align="L")
+        pdf.cell(145, 7, "SIMULAZIONE COMPARATIVA FORNITURA", ln=True, align="L")
         pdf.set_x(55)
         pdf.set_font("Helvetica", "", 9)
         pdf.set_text_color(90, 90, 90)
-        pdf.cell(0, 5, f"Data: {datetime.now().strftime('%d/%m/%Y')}  |  Utenza: {dati['tipologia'].upper()}", ln=True, align="L")
+        pdf.cell(145, 5, f"Data: {datetime.now().strftime('%d/%m/%Y')}  |  Utenza: {dati['tipologia'].upper()}", ln=True, align="L")
         if riga_consulente:
             pdf.set_x(55)
             pdf.set_font("Helvetica", "B", 8.5)
             pdf.set_text_color(40, 40, 40)
-            pdf.cell(0, 5, riga_consulente, ln=True, align="L")
-        pdf.ln(10)
+            pdf.multi_cell(145, 4.5, riga_consulente, align="L")
+        pdf.ln(6)
     else:
         pdf.set_font("Helvetica", "B", 17)
         pdf.set_text_color(20, 60, 120)
@@ -123,7 +125,9 @@ def crea_pdf_report(dati, logo_path=None):
     pdf.cell(0, 8, "1. Riepilogo Fornitura Analizzata", ln=True)
     pdf.set_font("Helvetica", "", 10)
     if dati.get("cliente"):
-        pdf.cell(0, 6, pulisci(f"Cliente: {dati['cliente']}"), ln=True)
+        pdf.cell(0, 6, pulisci(f"Cliente / Ragione Sociale: {dati['cliente']}"), ln=True)
+    if dati.get("cf_piva"):
+        pdf.cell(0, 6, pulisci(f"Codice Fiscale / Partita IVA: {dati['cf_piva']}"), ln=True)
     if dati.get("indirizzo"):
         pdf.cell(0, 6, pulisci(f"Indirizzo di fornitura: {dati['indirizzo']}"), ln=True)
     pdf.cell(0, 6, pulisci(f"Periodo fatturato: {dati['periodo']} ({dati['mesi']} mesi)"), ln=True)
@@ -317,7 +321,7 @@ else:
 def estrai_testo_pdf(file_bytes):
     reader = PdfReader(io.BytesIO(file_bytes))
     testo = []
-    for i, page in enumerate(reader.pages[:6]):
+    for i, page in enumerate(reader.pages[:4]):
         txt = page.extract_text() or ""
         if txt.strip():
             testo.append(f"--- PAGINA {i+1} ---\n{txt}")
@@ -343,9 +347,10 @@ def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
             return response.parsed
         except Exception as e:
             ultimo_errore = e
-            time.sleep(2)
+            time.sleep(1.5)
             continue
-    raise ultimo_errore
+    st.error(f"Dettaglio errore API Gemini: {ultimo_errore}")
+    st.stop()
 
 st.title("⚡ Simulatore Bollette Luce & Gas")
 
@@ -399,7 +404,7 @@ if file_bolletta and cte_scelta and api_key:
         with st.spinner("Lettura bolletta e analisi CTE con Gemini in corso..."):
             prompt_bolletta = (
                 "Estrai tutti i dati dalla bolletta italiana allegata (guarda Bolletta Sintetica e Scontrino dell'energia). "
-                "Indica tipologia ('Luce' o 'Gas'), uso, regione italiana, indirizzo_fornitura completo (via/piazza, civico, CAP, comune e provincia), periodo, numero di mesi fatturati, "
+                "Indica intestatario (nome e cognome o ragione sociale del cliente), cf_piva (Codice Fiscale o Partita IVA del cliente rilevati in bolletta), tipologia ('Luce' o 'Gas'), uso, regione italiana, indirizzo_fornitura completo (via/piazza, civico, CAP, comune e provincia), periodo, numero di mesi fatturati, "
                 "potenza kW (0 se gas), consumo totale fatturato, fasce F1/F2/F3 (0 se monorario o gas), "
                 "consumo annuo stimato e le singole voci di spesa attuali in euro: "
                 "spesa_materia_attuale, spesa_trasporto_attuale, spesa_oneri_attuale, spesa_accise_attuale, "
@@ -430,11 +435,13 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     st.divider()
     st.subheader("3. Verifica Dati Estratti (Modificabili)")
 
-    nc1, nc2 = st.columns(2)
+    nc1, nc2, nc3 = st.columns(3)
     with nc1:
-        nome_cliente = st.text_input("Nome Cliente (opzionale, comparirà sul PDF)", placeholder="Es. Mario Rossi")
+        nome_cliente = st.text_input("Cliente / Ragione Sociale", value=getattr(b, "intestatario", ""), placeholder="Es. Mario Rossi / Azienda Srl")
     with nc2:
-        indirizzo_fornitura = st.text_input("Indirizzo di Fornitura (estratto dalla bolletta)", value=getattr(b, "indirizzo_fornitura", ""))
+        cf_piva_cliente = st.text_input("Codice Fiscale / Partita IVA", value=getattr(b, "cf_piva", ""), placeholder="Es. RSSMRA80A01H501U")
+    with nc3:
+        indirizzo_fornitura = st.text_input("Indirizzo di Fornitura", value=getattr(b, "indirizzo_fornitura", ""))
 
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -588,6 +595,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         "consulente_tel": consulente_tel,
         "consulente_email": consulente_email,
         "cliente": nome_cliente,
+        "cf_piva": cf_piva_cliente,
         "indirizzo": indirizzo_fornitura,
         "tipologia": tipologia,
         "periodo": b.periodo_riferimento,
