@@ -25,6 +25,20 @@ def leggi_utenti():
     except Exception:
         return {}
 
+def leggi_profilo_utente(username_key):
+    try:
+        profili = dict(st.secrets.get("profili", {}))
+        riga = profili.get(str(username_key).strip().lower(), "")
+        if not riga:
+            return ("", "", "")
+        parti = [x.strip() for x in str(riga).split("|")]
+        nome = parti[0] if len(parti) > 0 else ""
+        tel = parti[1] if len(parti) > 1 else ""
+        mail = parti[2] if len(parti) > 2 else ""
+        return (nome, tel, mail)
+    except Exception:
+        return ("", "", "")
+
 st.set_page_config(page_title="Simulatore Bollette AI - Martelius", page_icon="⚡", layout="wide")
 
 class DatiBolletta(BaseModel):
@@ -263,6 +277,7 @@ if admin_pwd or utenti_dict or user_pwd_legacy:
     if "ruolo" not in st.session_state:
         st.session_state["ruolo"] = None
         st.session_state["utente_loggato"] = ""
+        st.session_state["username_key"] = ""
     if st.session_state["ruolo"] is None:
         st.title("🔒 Accesso Gestionale - Simulatore Bollette")
         col_l1, col_l2 = st.columns([1, 1])
@@ -274,14 +289,17 @@ if admin_pwd or utenti_dict or user_pwd_legacy:
                 if admin_pwd and pwd_in == admin_pwd and u_clean in ["", "admin", "amministratore"]:
                     st.session_state["ruolo"] = "admin"
                     st.session_state["utente_loggato"] = "Amministratore"
+                    st.session_state["username_key"] = "admin"
                     st.rerun()
                 elif u_clean in utenti_dict and pwd_in == utenti_dict[u_clean]:
                     st.session_state["ruolo"] = "consulente"
                     st.session_state["utente_loggato"] = username_in.strip().title()
+                    st.session_state["username_key"] = u_clean
                     st.rerun()
                 elif user_pwd_legacy and pwd_in == user_pwd_legacy:
                     st.session_state["ruolo"] = "consulente"
-                    st.session_state["utente_loggato"] = username_in.strip().title() or "Consulente"
+                    st.session_state["utente_loggato"] = username_in.strip().title()
+                    st.session_state["username_key"] = u_clean or "Consulente"
                     st.rerun()
                 else:
                     st.error("Nome utente o password non corretti.")
@@ -289,6 +307,7 @@ if admin_pwd or utenti_dict or user_pwd_legacy:
 else:
     st.session_state["ruolo"] = "admin"
     st.session_state["utente_loggato"] = "Amministratore"
+                    st.session_state["username_key"] = "admin"
 
 is_admin = (st.session_state["ruolo"] == "admin")
 utente_corrente = st.session_state.get("utente_loggato", "")
@@ -335,10 +354,11 @@ else:
     st.sidebar.markdown(f"**Azienda:** {intestazione_azienda}")
 
 st.sidebar.subheader("📇 I tuoi Recapiti su PDF")
-default_nome_cons = "" if is_admin else utente_corrente
+prof_nome, prof_tel, prof_mail = leggi_profilo_utente(st.session_state.get("username_key", "admin" if is_admin else utente_corrente))
+default_nome_cons = prof_nome or ("" if is_admin else utente_corrente)
 consulente_nome = st.sidebar.text_input("Nome e Cognome Consulente", value=default_nome_cons, placeholder="Es. Mario Rossi", key="sb_cnome")
-consulente_tel = st.sidebar.text_input("Telefono / WhatsApp", placeholder="Es. +39 333 1234567", key="sb_ctel")
-consulente_email = st.sidebar.text_input("Email", placeholder="Es. m.rossi@martelius.it", key="sb_cmail")
+consulente_tel = st.sidebar.text_input("Telefono / WhatsApp", value=prof_tel, placeholder="Es. +39 333 1234567", key="sb_ctel")
+consulente_email = st.sidebar.text_input("Email", value=prof_mail, placeholder="Es. m.rossi@martelius.it", key="sb_cmail")
 
 logo_attivo = next((f for f in os.listdir(".") if f.lower() in ["logo.png", "logo.jpg", "logo.jpeg"]), None)
 if logo_attivo:
@@ -348,6 +368,7 @@ if admin_pwd or utenti_dict or user_pwd_legacy:
     if st.sidebar.button("🚪 Esci / Cambia Utente", key="sb_logout"):
         st.session_state["ruolo"] = None
         st.session_state["utente_loggato"] = ""
+        st.session_state["username_key"] = ""
         st.rerun()
 
 if is_admin:
