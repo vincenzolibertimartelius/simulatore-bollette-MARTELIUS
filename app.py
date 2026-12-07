@@ -2,12 +2,14 @@ import streamlit as st
 import os
 import io
 import time
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from pypdf import PdfReader, PdfWriter
 from datetime import datetime
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
 from fpdf import FPDF
-from pypdf import PdfReader
 
 def leggi_segreto(chiave, default=""):
     try:
@@ -346,23 +348,42 @@ else:
     pun_f0, dispacciamento, trasporto_var_luce, trasporto_pot_luce, trasporto_fissa_luce, oneri_luce = 0.115, 0.012, 0.011, 1.85, 1.80, 0.031
     psv_mese, trasporto_var_gas, trasporto_fissa_gas, oneri_gas = 0.390, 0.145, 6.50, 0.035
 
+def riduci_pdf_pagine(file_bytes, max_pagine=3):
+    try:
+        reader = PdfReader(io.BytesIO(file_bytes))
+        if len(reader.pages) <= max_pagine:
+            return file_bytes
+        writer = PdfWriter()
+        for page in reader.pages[:max_pagine]:
+            writer.add_page(page)
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+    except Exception:
+        return file_bytes
+
 def estrai_testo_pdf(file_bytes):
     reader = PdfReader(io.BytesIO(file_bytes))
     testo = []
-    for i, page in enumerate(reader.pages[:4]):
+    for i, page in enumerate(reader.pages[:3]):
         txt = page.extract_text() or ""
         if txt.strip():
             testo.append(f"--- PAGINA {i+1} ---\n{txt}")
     return "\n".join(testo)
 
-def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
-    testo_pdf = estrai_testo_pdf(file_bytes)
-    contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"] if len(testo_pdf.strip()) > 100 else [types.Part.from_bytes(data=file_bytes, mime_type="application/pdf"), prompt]
-    lista_base = ottieni_modelli_disponibili(api_key) + ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
-    modelli = list(dict.fromkeys([modello_scelto] + [m for m in lista_base if "lite" not in m or m in lista_base]))
+def chiama_gemini_strutturato(file_bytes, prompt, schema_class, chiave_api, mod_preferito, usa_visione=False):
+    client = genai.Client(api_key=chiave_api)
+    pdf_ridotto = riduci_pdf_pagine(file_bytes, max_pagine=3)
+    testo_pdf = "" if usa_visione else estrai_testo_pdf(pdf_ridotto)
+    if not usa_visione and len(testo_pdf.strip()) > 100:
+        contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"]
+    else:
+        contenuto = [types.Part.from_bytes(data=pdf_ridotto, mime_type="application/pdf"), prompt]
+    lista_base = ottieni_modelli_disponibili(chiave_api) + ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"]
+    modelli = list(dict.fromkeys([mod_preferito] + lista_base))
     ultimo_errore = None
     for modello in modelli:
-        for tentativo in range(3):
+        for tentativo in range(2):
             try:
                 response = client.models.generate_content(
                     model=modello,
@@ -378,11 +399,14 @@ def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
                 ultimo_errore = e
                 msg = str(e)
                 if "503" in msg or "429" in msg or "UNAVAILABLE" in msg:
-                    time.sleep(2 * (tentativo + 1))
+                    time.sleep(1.5 * (tentativo + 1))
                     continue
                 break
-    st.error(f"Server AI momentaneamente occupato ({ultimo_errore}). Riprova tra qualche secondo.")
-    st.stop()
+    raise RuntimeError(f"Errore API Gemini: {ultimo_errore}")
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def analizza_cte_cached(cte_bytes, file_hash, prompt, chiave_api, mod_preferito):
+    return chiama_gemini_strutturato(cte_bytes, prompt, DatiCTE, chiave_api, mod_preferito, usa_visione=False)
 
 st.title("⚡ Simulatore Bollette Luce & Gas")
 
@@ -432,8 +456,7 @@ with col2:
 
 if file_bolletta and cte_scelta and api_key:
     if st.button("🔍 Analizza Bolletta e CTE con Gemini", type="primary"):
-        client = genai.Client(api_key=api_key)
-        with st.spinner("Lettura bolletta e analisi CTE con Gemini in corso..."):
+        with st.spinner("Analisi rapida in corso (2-4 secondi)..."):
             prompt_bolletta = (
                 "Analizza visivamente lo SCONTRINO DELL'ENERGIA e il riepilogo fiscale di questa bolletta italiana. "
                 "Separa le voci esattamente in questo modo (in Euro, al netto di IVA): "
@@ -451,18 +474,28 @@ if file_bolletta and cte_scelta and api_key:
                 "indice_pun_psv_periodo (PUN medio €/kWh o PSV medio €/Smc del periodo), tipo_tariffa_attuale ('Fisso', 'Indicizzato' o 'Non specificato'), "
                 "prezzo_unitario_attuale (€/kWh o €/Smc), commercializzazione_annua_attuale (€/anno), dispacciamento_attuale (€/kWh)."
             )
-            st.session_state["dati_bolletta"] = analizza_pdf_gemini(file_bolletta.read(), prompt_bolletta, DatiBolletta, client)
-
+            prompt_cte = (
+                "Estrai in dettaglio tutte le condizioni economiche e contrattuali da questa CTE italiana. Indica: "
+                "nome_offerta, tipo_prezzo ('Fisso' o 'Indicizzato'), prezzo_f0_o_smc (prezzo fisso oppure spread se indicizzato), "
+                "prezzi F1/F2/F3 (se presenti, altrimenti uguali a prezzo_f0_o_smc), quota_fissa_annua (PCV o QVD in €/anno), "
+                "perdite_rete_incluse (True se già incluse, False se escluse), "
+                "durata_condizioni, penali_recesso, obblighi_vincoli, bonus_note, "
+                "formula_prezzo (scrivi in modo chiaro la struttura economica e la formula di calcolo della CTE)."
+            )
+            bolletta_bytes = file_bolletta.getvalue()
             with open(os.path.join(cartella_cte, cte_scelta), "rb") as f_cte:
-                prompt_cte = (
-                    "Estrai in dettaglio tutte le condizioni economiche e contrattuali da questa CTE italiana. Indica: "
-                    "nome_offerta, tipo_prezzo ('Fisso' o 'Indicizzato'), prezzo_f0_o_smc (prezzo fisso oppure spread se indicizzato), "
-                    "prezzi F1/F2/F3 (se presenti, altrimenti uguali a prezzo_f0_o_smc), quota_fissa_annua (PCV o QVD in €/anno), "
-                    "perdite_rete_incluse (True se già incluse, False se escluse), "
-                    "durata_condizioni, penali_recesso, obblighi_vincoli, bonus_note, "
-                    "formula_prezzo (scrivi in modo chiaro la struttura economica e la formula di calcolo della CTE)."
-                )
-                st.session_state["dati_cte"] = analizza_pdf_gemini(f_cte.read(), prompt_cte, DatiCTE, client)
+                cte_bytes = f_cte.read()
+            cte_hash = hashlib.md5(cte_bytes).hexdigest()
+
+            try:
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    fut_bolletta = executor.submit(chiama_gemini_strutturato, bolletta_bytes, prompt_bolletta, DatiBolletta, api_key, modello_scelto, True)
+                    res_cte = analizza_cte_cached(cte_bytes, cte_hash, prompt_cte, api_key, modello_scelto)
+                    res_bolletta = fut_bolletta.result()
+                st.session_state["dati_bolletta"] = res_bolletta
+                st.session_state["dati_cte"] = res_cte
+            except Exception as err:
+                st.error(f"Errore durante l'analisi: {err}")
 
 if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     b = st.session_state["dati_bolletta"]
