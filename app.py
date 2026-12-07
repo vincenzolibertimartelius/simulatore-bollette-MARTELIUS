@@ -564,6 +564,14 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     with nc3:
         indirizzo_fornitura = st.text_input("Indirizzo di Fornitura", value=getattr(b, "indirizzo_fornitura", ""))
 
+    nc4, nc5, nc6 = st.columns(3)
+    with nc4:
+        cliente_tel = st.text_input("Telefono / Cellulare Cliente", placeholder="Es. +39 333 1234567")
+    with nc5:
+        cliente_email = st.text_input("Email Cliente", placeholder="Es. cliente@email.it")
+    with nc6:
+        cliente_iban = st.text_input("IBAN Cliente (per addebito SDD - opzionale)", placeholder="Es. IT60X0542811101000000123456")
+
     c1, c2, c3 = st.columns(3)
     with c1:
         st.markdown("**Consumi e Fornitura**")
@@ -763,6 +771,9 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         "consulente_email": consulente_email,
         "cliente": nome_cliente,
         "cf_piva": cf_piva_cliente,
+        "cliente_tel": cliente_tel,
+        "cliente_email": cliente_email,
+        "cliente_iban": cliente_iban.upper().strip(),
         "indirizzo": indirizzo_fornitura,
         "tipologia": tipologia,
         "periodo": b.periodo_riferimento,
@@ -792,6 +803,9 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
             "consulente": consulente_nome or utente_corrente,
             "cliente": nome_cliente or "Non specificato",
             "cf_piva": cf_piva_cliente or "",
+            "cliente_tel": cliente_tel or "",
+            "cliente_email": cliente_email or "",
+            "cliente_iban": cliente_iban.upper().strip() or "",
             "indirizzo": indirizzo_fornitura or "",
             "tipologia": f"{tipologia} ({'Domestico' if is_dom else 'Business'})",
             "consumo": round(float(consumo), 2),
