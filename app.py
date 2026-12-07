@@ -348,7 +348,11 @@ else:
     pun_f0, dispacciamento, trasporto_var_luce, trasporto_pot_luce, trasporto_fissa_luce, oneri_luce = 0.115, 0.012, 0.011, 1.85, 1.80, 0.031
     psv_mese, trasporto_var_gas, trasporto_fissa_gas, oneri_gas = 0.390, 0.145, 6.50, 0.035
 
-def riduci_pdf_pagine(file_bytes, max_pagine=3):
+@st.cache_resource
+def get_gemini_client(chiave_api):
+    return genai.Client(api_key=chiave_api)
+
+def riduci_pdf_pagine(file_bytes, max_pagine=2):
     try:
         reader = PdfReader(io.BytesIO(file_bytes))
         if len(reader.pages) <= max_pagine:
@@ -362,25 +366,25 @@ def riduci_pdf_pagine(file_bytes, max_pagine=3):
     except Exception:
         return file_bytes
 
-def estrai_testo_pdf(file_bytes):
+def estrai_testo_pdf(file_bytes, max_pagine=2):
     reader = PdfReader(io.BytesIO(file_bytes))
     testo = []
-    for i, page in enumerate(reader.pages[:3]):
+    for i, page in enumerate(reader.pages[:max_pagine]):
         txt = page.extract_text() or ""
         if txt.strip():
             testo.append(f"--- PAGINA {i+1} ---\n{txt}")
     return "\n".join(testo)
 
 def chiama_gemini_strutturato(file_bytes, prompt, schema_class, chiave_api, mod_preferito, usa_visione=False):
-    client = genai.Client(api_key=chiave_api)
-    pdf_ridotto = riduci_pdf_pagine(file_bytes, max_pagine=3)
-    testo_pdf = "" if usa_visione else estrai_testo_pdf(pdf_ridotto)
-    if not usa_visione and len(testo_pdf.strip()) > 100:
+    client = get_gemini_client(chiave_api)
+    pdf_ridotto = riduci_pdf_pagine(file_bytes, max_pagine=2)
+    testo_pdf = estrai_testo_pdf(pdf_ridotto, max_pagine=2)
+    # Usa il testo veloce ogni volta che il PDF contiene testo leggibile (>150 caratteri); passa a visione solo per PDF scansionati
+    if len(testo_pdf.strip()) > 150:
         contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"]
     else:
         contenuto = [types.Part.from_bytes(data=pdf_ridotto, mime_type="application/pdf"), prompt]
-    lista_base = ottieni_modelli_disponibili(chiave_api) + ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"]
-    modelli = list(dict.fromkeys([mod_preferito] + lista_base))
+    modelli = list(dict.fromkeys([mod_preferito, "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"]))
     ultimo_errore = None
     for modello in modelli:
         for tentativo in range(2):
@@ -399,7 +403,7 @@ def chiama_gemini_strutturato(file_bytes, prompt, schema_class, chiave_api, mod_
                 ultimo_errore = e
                 msg = str(e)
                 if "503" in msg or "429" in msg or "UNAVAILABLE" in msg:
-                    time.sleep(1.5 * (tentativo + 1))
+                    time.sleep(1.0 * (tentativo + 1))
                     continue
                 break
     raise RuntimeError(f"Errore API Gemini: {ultimo_errore}")
