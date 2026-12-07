@@ -412,7 +412,7 @@ if file_bolletta and cte_scelta and api_key:
                 "potenza kW (0 se gas), consumo totale fatturato, fasce F1/F2/F3 (0 se monorario o gas), "
                 "consumo annuo stimato e le singole voci di spesa attuali in euro: "
                 "spesa_materia_attuale, spesa_trasporto_attuale, spesa_oneri_attuale, spesa_accise_attuale, "
-                "spesa_iva_attuale, canone_rai_attuale (0 se non presente), totale_bolletta_attuale, "
+                "spesa_iva_attuale (cerca la voce Totale IVA o Imposta sul valore aggiunto 10% o 22% nel riepilogo fiscale/scontrino energia), canone_rai_attuale (0 se non presente), totale_bolletta_attuale, "
                 "indice_pun_psv_periodo (valore medio in €/kWh del PUN per la luce oppure in €/Smc del PSV per il gas relativo al periodo fatturato), "
                 "tipo_tariffa_attuale ('Fisso', 'Indicizzato' o 'Non specificato'), "
                 "prezzo_unitario_attuale (corrispettivo medio materia energia/gas applicato nella bolletta attuale, 0 se non leggibile), "
@@ -470,7 +470,11 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         att_trasporto = st.number_input("Trasporto e Contatore attuale (€)", value=float(b.spesa_trasporto_attuale))
         att_oneri = st.number_input("Oneri di Sistema attuale (€)", value=float(b.spesa_oneri_attuale))
         att_accise = st.number_input("Accise/Imposte attuali (€)", value=float(b.spesa_accise_attuale))
-        att_iva = st.number_input("IVA attuale (€)", value=float(b.spesa_iva_attuale))
+        iva_estratta = float(b.spesa_iva_attuale)
+        diff_iva_auto = round(float(b.totale_bolletta_attuale) - (float(b.spesa_materia_attuale) + float(b.spesa_trasporto_attuale) + float(b.spesa_oneri_attuale) + float(b.spesa_accise_attuale) + float(getattr(b, "canone_rai_attuale", 0.0))), 2)
+        if iva_estratta == 0.0 and diff_iva_auto > 0.5:
+            iva_estratta = diff_iva_auto
+        att_iva = st.number_input("IVA attuale (€)", value=iva_estratta)
         att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=float(getattr(b, "canone_rai_attuale", 0.0)))
         tot_attuale = st.number_input("Totale bolletta attuale (€)", value=float(b.totale_bolletta_attuale))
 
