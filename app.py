@@ -27,11 +27,13 @@ def leggi_utenti():
 
 def leggi_profilo_utente(username_key):
     try:
-        profili = dict(st.secrets.get("profili", {}))
-        riga = profili.get(str(username_key).strip().lower(), "")
+        raw_prof = st.secrets.get("profili", {})
+        profili = {str(k).strip().lower(): str(v) for k, v in dict(raw_prof).items()}
+        chiave = str(username_key).strip().lower()
+        riga = profili.get(chiave, "")
         if not riga:
             return ("", "", "")
-        parti = [x.strip() for x in str(riga).split("|")]
+        parti = [x.strip() for x in riga.split("|")]
         nome = parti[0] if len(parti) > 0 else ""
         tel = parti[1] if len(parti) > 1 else ""
         mail = parti[2] if len(parti) > 2 else ""
