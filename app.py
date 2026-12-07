@@ -196,13 +196,13 @@ def crea_pdf_report(dati, logo_path=None):
 @st.cache_data(ttl=3600)
 def ottieni_modelli_disponibili(chiave):
     if not chiave or not str(chiave).startswith("AIza"):
-        return ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
+        return ["gemini-3.8-flash"]
     try:
         c = genai.Client(api_key=chiave)
         lista = [m.name.replace("models/", "") for m in c.models.list() if "gemini" in m.name and "flash" in m.name]
-        return lista if lista else ["gemini-3.5-flash-lite"]
+        return lista if lista else ["gemini-3.8-flash"]
     except Exception:
-        return ["gemini-3.5-flash-lite"]
+        return ["gemini-3.8-flash"]
 
 admin_pwd = leggi_segreto("ADMIN_PASSWORD", "")
 utenti_dict = leggi_utenti()
@@ -279,7 +279,7 @@ if is_admin:
 else:
     st.sidebar.info(f"👤 Consulente: {utente_corrente}")
     api_key = leggi_segreto("GEMINI_API_KEY", "")
-    modello_scelto = "gemini-3.5-flash-lite"
+    modello_scelto = ottieni_modelli_disponibili(api_key)[0]
     intestazione_azienda = leggi_segreto("AZIENDA_NOME", "Martelius")
     st.sidebar.markdown(f"**Azienda:** {intestazione_azienda}")
 
@@ -330,7 +330,7 @@ def estrai_testo_pdf(file_bytes):
 def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
     testo_pdf = estrai_testo_pdf(file_bytes)
     contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"] if len(testo_pdf.strip()) > 100 else [types.Part.from_bytes(data=file_bytes, mime_type="application/pdf"), prompt]
-    lista_base = ottieni_modelli_disponibili(api_key) + ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro"]
+    lista_base = ottieni_modelli_disponibili(api_key) + ["gemini-3.8-flash"]
     modelli = list(dict.fromkeys([modello_scelto] + lista_base))
     ultimo_errore = None
     for modello in modelli:
