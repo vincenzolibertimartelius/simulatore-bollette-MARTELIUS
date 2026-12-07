@@ -525,9 +525,14 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         else:
             ambito_scelto = st.selectbox("Ambito Regionale Gas", list(AMBITI_GAS.keys()))
         is_dom = "domestico" in b.uso.lower()
-        opzioni_iva = ["10% (Uso Domestico)", "22% (Business / Altri Usi / Non Residente)", "Mista Gas Domestico (10% fino 480 Smc/anno, 22% eccedenza)"]
-        idx_iva_def = (2 if tipologia == "Gas" else 0) if is_dom else 1
-        regime_iva = st.selectbox("Regime IVA Cliente", opzioni_iva, index=idx_iva_def)
+        aliquota_iva_pct = st.number_input(
+            "Aliquota IVA Cliente (%)",
+            min_value=0.0,
+            max_value=22.0,
+            value=10.0 if is_dom else 22.0,
+            step=1.0,
+            help="Preimpostata al 10% per Domestico e 22% per Business/Altri Usi. Modificabile (es. 0% per esenzioni o 22% per eccedenze)."
+        )
 
     with c2:
         st.markdown("**Offerta & Voci Bolletta Attuale**")
@@ -540,32 +545,29 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         att_fissa_vendita = st.number_input("2. Quota Fissa Vendita / Comm. attuale (€)", value=float(getattr(b, "spesa_quota_fissa_vendita_attuale", 0.0)))
         att_trasporto_oneri = st.number_input("3. Trasporto, Contatore e Oneri attuali (€)", value=float(b.spesa_trasporto_attuale + b.spesa_oneri_attuale))
         att_potenza = st.number_input("4. Quota Potenza attuale (€)", value=float(getattr(b, "spesa_quota_potenza_attuale", 0.0)))
-        acc_estratta = float(b.spesa_accise_attuale)
-        iva_estratta = float(b.spesa_iva_attuale)
         can_estratto = float(getattr(b, "canone_rai_attuale", 0.0))
         tot_estratto = float(b.totale_bolletta_attuale)
+        aliq = aliquota_iva_pct / 100.0
 
-        # Se nello scontrino c'era la voce unica 'Accisa e IVA' (tutta finita in iva_estratta o acc_estratta) oppure IVA=0:
-        imponibile_base_att = float(b.spesa_materia_attuale) + float(getattr(b, "spesa_quota_fissa_vendita_attuale", 0.0)) + float(b.spesa_trasporto_attuale + b.spesa_oneri_attuale) + float(getattr(b, "spesa_quota_potenza_attuale", 0.0))
-        diff_totale = round(tot_estratto - imponibile_base_att - can_estratto, 2)
+        # Calcolo netto lordo-IVA della bolletta attuale (escluso Canone RAI che e fuori campo IVA)
+        netto_canone_att = max(0.0, tot_estratto - can_estratto)
+        imponibile_con_accise_att = round(netto_canone_att / (1.0 + aliq), 2) if aliq > 0 else netto_canone_att
+        iva_scorporata_att = round(netto_canone_att - imponibile_con_accise_att, 2)
 
-        if iva_estratta == 0.0 and diff_totale > 0:
-            if acc_estratta > 0 and diff_totale > acc_estratta:
-                iva_estratta = round(diff_totale - acc_estratta, 2)
-            elif acc_estratta == 0.0:
-                aliq_stima = 0.10 if "domestico" in b.uso.lower() else 0.22
-                imponibile_con_accise = round((tot_estratto - can_estratto) / (1.0 + aliq_stima), 2)
-                acc_estratta = max(0.0, round(imponibile_con_accise - imponibile_base_att, 2))
-                iva_estratta = round((tot_estratto - can_estratto) - imponibile_con_accise, 2)
-        elif acc_estratta == 0.0 and iva_estratta > 0 and round(imponibile_base_att + iva_estratta + can_estratto, 2) == round(tot_estratto, 2):
-            # L'intero blocco 'Accisa e IVA' era finito in iva_estratta: scorpora Accisa e IVA
-            aliq_stima = 0.10 if "domestico" in b.uso.lower() else 0.22
-            imponibile_con_accise = round((tot_estratto - can_estratto) / (1.0 + aliq_stima), 2)
-            acc_estratta = max(0.0, round(imponibile_con_accise - imponibile_base_att, 2))
-            iva_estratta = round((tot_estratto - can_estratto) - imponibile_con_accise, 2)
+        # Se Gemini ha estratto sia accise che IVA separate e la loro somma torna col totale, usiamo quelle; altrimenti scorporiamo dal blocco unico Accisa+IVA
+        imp_voci_att = att_materia + att_fissa_vendita + att_trasporto_oneri + att_potenza
+        acc_estratta = float(b.spesa_accise_attuale)
+        iva_estratta = float(b.spesa_iva_attuale)
 
-        att_accise = st.number_input("5. Accise e Imposte attuali (€)", value=acc_estratta)
-        att_iva = st.number_input("6. IVA attuale (€)", value=iva_estratta)
+        if acc_estratta > 0 and iva_estratta > 0 and abs((imp_voci_att + acc_estratta + iva_estratta + can_estratto) - tot_estratto) < 1.0:
+            acc_default = acc_estratta
+            iva_default = iva_estratta
+        else:
+            acc_default = max(0.0, round(imponibile_con_accise_att - imp_voci_att, 2))
+            iva_default = iva_scorporata_att
+
+        att_accise = st.number_input("5. Accise e Imposte attuali (€)", value=acc_default)
+        att_iva = st.number_input("6. IVA attuale (€)", value=iva_default)
         att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=can_estratto)
         tot_attuale = st.number_input("Totale bolletta attuale (€)", value=tot_estratto)
 
@@ -653,20 +655,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         sconto_manuale = 0.0
 
     imponibile = max(0.0, materia_tot_sim - sconto_manuale + trasporto_oneri_sim + quota_potenza_sim + accise)
-    if regime_iva.startswith("10%"):
-        iva = imponibile * 0.10
-    elif regime_iva.startswith("22%"):
-        iva = imponibile * 0.22
-    else:
-        soglia_smc = 40.0 * mesi
-        quote_fisse_tot = quota_fissa_vendita_sim + (trasporto_fissa_gas * mesi if not mantieni_arera else 0.0)
-        parte_variabile = max(0.0, imponibile - quote_fisse_tot)
-        if consumo <= soglia_smc or consumo <= 0:
-            iva = (parte_variabile * 0.10) + (quote_fisse_tot * 0.22)
-        else:
-            quota_10 = soglia_smc / consumo
-            iva = (parte_variabile * quota_10 * 0.10) + (parte_variabile * (1.0 - quota_10) * 0.22) + (quote_fisse_tot * 0.22)
-
+    iva = imponibile * (aliquota_iva_pct / 100.0)
     canone_sim = att_canone_rai
     totale_simulato = imponibile + iva + canone_sim
 
