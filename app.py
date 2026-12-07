@@ -1,6 +1,7 @@
 import streamlit as st
 import os
 import io
+import time
 from datetime import datetime
 from google import genai
 from google.genai import types
@@ -325,7 +326,8 @@ def estrai_testo_pdf(file_bytes):
 def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
     testo_pdf = estrai_testo_pdf(file_bytes)
     contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"] if len(testo_pdf.strip()) > 100 else [types.Part.from_bytes(data=file_bytes, mime_type="application/pdf"), prompt]
-    modelli = [modello_scelto] + [m for m in ottieni_modelli_disponibili(api_key) if m != modello_scelto]
+    lista_base = ottieni_modelli_disponibili(api_key) + ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro"]
+    modelli = list(dict.fromkeys([modello_scelto] + lista_base))
     ultimo_errore = None
     for modello in modelli:
         try:
@@ -341,6 +343,7 @@ def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
             return response.parsed
         except Exception as e:
             ultimo_errore = e
+            time.sleep(2)
             continue
     raise ultimo_errore
 
