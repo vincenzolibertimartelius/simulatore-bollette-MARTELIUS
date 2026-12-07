@@ -354,11 +354,12 @@ else:
     st.sidebar.markdown(f"**Azienda:** {intestazione_azienda}")
 
 st.sidebar.subheader("📇 I tuoi Recapiti su PDF")
-prof_nome, prof_tel, prof_mail = leggi_profilo_utente(st.session_state.get("username_key", "admin" if is_admin else utente_corrente))
-default_nome_cons = prof_nome or ("" if is_admin else utente_corrente)
-consulente_nome = st.sidebar.text_input("Nome e Cognome Consulente", value=default_nome_cons, placeholder="Es. Mario Rossi", key="sb_cnome")
-consulente_tel = st.sidebar.text_input("Telefono / WhatsApp", value=prof_tel, placeholder="Es. +39 333 1234567", key="sb_ctel")
-consulente_email = st.sidebar.text_input("Email", value=prof_mail, placeholder="Es. m.rossi@martelius.it", key="sb_cmail")
+u_key_attiva = st.session_state.get("username_key") or ("admin" if is_admin else utente_corrente.lower())
+prof_nome, prof_tel, prof_mail = leggi_profilo_utente(u_key_attiva)
+default_nome_cons = prof_nome if prof_nome else ("" if is_admin else utente_corrente)
+consulente_nome = st.sidebar.text_input("Nome e Cognome Consulente", value=default_nome_cons, placeholder="Es. Mario Rossi", key=f"sb_cnome_{u_key_attiva}")
+consulente_tel = st.sidebar.text_input("Telefono / WhatsApp", value=prof_tel, placeholder="Es. +39 333 1234567", key=f"sb_ctel_{u_key_attiva}")
+consulente_email = st.sidebar.text_input("Email", value=prof_mail, placeholder="Es. m.rossi@martelius.it", key=f"sb_cmail_{u_key_attiva}")
 
 logo_attivo = next((f for f in os.listdir(".") if f.lower() in ["logo.png", "logo.jpg", "logo.jpeg"]), None)
 if logo_attivo:
