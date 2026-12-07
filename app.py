@@ -458,6 +458,10 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
             residente = st.checkbox("Domestico Residente", value="residente" in b.uso.lower() and "non" not in b.uso.lower())
         else:
             ambito_scelto = st.selectbox("Ambito Regionale Gas", list(AMBITI_GAS.keys()))
+        is_dom = "domestico" in b.uso.lower()
+        opzioni_iva = ["10% (Uso Domestico)", "22% (Business / Altri Usi / Non Residente)", "Mista Gas Domestico (10% fino 480 Smc/anno, 22% eccedenza)"]
+        idx_iva_def = 0 if is_dom else 1
+        regime_iva = st.selectbox("Regime IVA Cliente", opzioni_iva, index=idx_iva_def)
 
     with c2:
         st.markdown("**Offerta & Voci Bolletta Attuale**")
@@ -554,9 +558,18 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         sconto_manuale = 0.0
 
     imponibile = max(0.0, materia_energia - sconto_manuale + trasporto + oneri + accise)
-    base_iva_att = att_materia + att_trasporto + att_oneri + att_accise
-    aliquota_iva = (att_iva / base_iva_att) if (att_iva > 0 and base_iva_att > 0) else (0.10 if "domestico" in b.uso.lower() else 0.22)
-    iva = imponibile * aliquota_iva
+    if regime_iva.startswith("10%"):
+        iva = imponibile * 0.10
+    elif regime_iva.startswith("22%"):
+        iva = imponibile * 0.22
+    else:
+        # Gas domestico: quota proporzionale fino a 480 Smc/anno (40 Smc/mese) al 10%, eccedenza al 22%
+        soglia_smc = 40.0 * mesi
+        if consumo <= soglia_smc or consumo <= 0:
+            iva = imponibile * 0.10
+        else:
+            quota_10 = soglia_smc / consumo
+            iva = (imponibile * quota_10 * 0.10) + (imponibile * (1.0 - quota_10) * 0.22)
     canone_sim = att_canone_rai
     totale_simulato = imponibile + iva + canone_sim
 
@@ -578,8 +591,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     tabella_voci.extend([
         {"Voce": "Trasporto e Gestione Contatore", "Attuale": att_trasporto, "Simulata": trasporto, "Differenza": trasporto - att_trasporto},
         {"Voce": "Oneri di Sistema", "Attuale": att_oneri, "Simulata": oneri, "Differenza": oneri - att_oneri},
-        {"Voce": "Accise e Imposte", "Attuale": att_accise, "Simulata": accise, "Differenza": accise - att_accise},
-        {"Voce": "IVA", "Attuale": att_iva, "Simulata": iva, "Differenza": iva - att_iva},
+        {"Voce": "Accisa e IVA (Imposte)", "Attuale": att_accise + att_iva, "Simulata": accise + iva, "Differenza": (accise + iva) - (att_accise + att_iva)},
     ])
     if att_canone_rai > 0 or canone_sim > 0:
         tabella_voci.append({"Voce": "Canone RAI (esente IVA)", "Attuale": att_canone_rai, "Simulata": canone_sim, "Differenza": canone_sim - att_canone_rai})
