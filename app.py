@@ -46,6 +46,10 @@ st.set_page_config(page_title="Simulatore Bollette AI - Martelius", page_icon="�
 class DatiBolletta(BaseModel):
     intestatario: str
     cf_piva: str
+    pod_pdr: str
+    nome_offerta_attuale: str
+    codice_offerta_attuale: str
+    scadenza_offerta_attuale: str
     tipologia: str
     uso: str
     regione: str
@@ -75,6 +79,7 @@ class DatiBolletta(BaseModel):
 
 class DatiCTE(BaseModel):
     nome_offerta: str
+    codice_offerta: str
     tipo_prezzo: str
     prezzo_f0_o_smc: float
     prezzo_f1: float
@@ -214,8 +219,23 @@ def crea_pdf_report(dati, logo_path=None):
     pdf.cell(0, 4.6, f"IBAN (Addebito SDD): {iban_val if iban_val else '____________________________________________________'}", ln=True)
 
     unita = "kWh" if dati["tipologia"] == "Luce" else "Smc"
-    pdf.cell(0, 4.6, pulisci(f"Periodo: {dati['periodo']} ({dati['mesi']} mesi)  |  Consumo: {dati['consumo']:.0f} {unita}  |  Offerta: {dati['offerta']} ({dati['tipo_prezzo']})"), ln=True)
-    pdf.ln(2.5)
+    pod_lbl = "POD" if dati["tipologia"] == "Luce" else "PDR"
+    pod_val = pulisci(dati.get("pod_pdr", "")).strip() or "Non rilevato"
+    pdf.cell(0, 4.6, pulisci(f"{pod_lbl}: {pod_val}  |  Periodo: {dati['periodo']} ({dati['mesi']} mesi)  |  Consumo: {dati['consumo']:.0f} {unita}"), ln=True)
+
+    off_att_parts = []
+    if dati.get("nome_offerta_attuale"):
+        off_att_parts.append(dati["nome_offerta_attuale"])
+    if dati.get("codice_offerta_attuale"):
+        off_att_parts.append(f"Cod: {dati['codice_offerta_attuale']}")
+    if dati.get("scadenza_offerta_attuale"):
+        off_att_parts.append(f"Scad. CE: {dati['scadenza_offerta_attuale']}")
+    if off_att_parts:
+        pdf.cell(0, 4.6, pulisci("Offerta attuale: " + "  |  ".join(off_att_parts)), ln=True)
+
+    cod_cte_txt = f"  |  Cod. Offerta: {dati['codice_offerta_cte']}" if dati.get("codice_offerta_cte") else ""
+    pdf.cell(0, 4.6, pulisci(f"Offerta proposta: {dati['offerta']} ({dati['tipo_prezzo']}){cod_cte_txt}"), ln=True)
+    pdf.ln(2)
 
     pdf.set_font("Helvetica", "B", 10.5)
     pdf.cell(0, 5.5, "2. Sintesi Risparmio Stimato", ln=True)
@@ -577,7 +597,7 @@ if file_bolletta and cte_scelta and api_key:
                 "7) spesa_iva_attuale: l'importo totale della riga 'ACCISE E IVA' (es. 33.34) oppure della sola IVA se separata; "
                 "8) canone_rai_attuale: Canone di abbonamento alla televisione / RAI se presente (es. 9.00, altrimenti 0); "
                 "9) totale_bolletta_attuale: il TOTALE DA PAGARE finale comprensivo di tutto (es. 276.43). "
-                "Estrai inoltre: intestatario (nome/ragione sociale), cf_piva (Codice Fiscale o Partita IVA), tipologia ('Luce' o 'Gas'), "
+                "Estrai inoltre dal Box dell'offerta e dallo Scontrino: intestatario (nome/ragione sociale), cf_piva (Codice Fiscale o Partita IVA), pod_pdr (codice POD per luce es. IT001E... o PDR per gas), nome_offerta_attuale (nome commerciale offerta attuale es. Enel Flex), codice_offerta_attuale (codice offerta ARERA alfanumerico nel Box dell'offerta), scadenza_offerta_attuale (data di scadenza delle condizioni economiche es. 28/02/2027, oppure Non indicata), tipologia ('Luce' o 'Gas'), "
                 "uso ('Domestico residente', 'Domestico non residente' o 'Altri usi'), regione, indirizzo_fornitura completo, "
                 "periodo_riferimento, mesi_fatturati (es. 2.0 per bimestrale / 61 giorni), potenza_kw (es. 3.0), consumo_totale (es. 569), "
                 "consumo_f1, consumo_f2, consumo_f3, consumo_annuo_stimato, "
@@ -586,7 +606,7 @@ if file_bolletta and cte_scelta and api_key:
             )
             prompt_cte = (
                 "Estrai in dettaglio tutte le condizioni economiche e contrattuali da questa CTE italiana. Indica: "
-                "nome_offerta, tipo_prezzo ('Fisso' o 'Indicizzato'), prezzo_f0_o_smc (prezzo fisso oppure spread se indicizzato), "
+                "nome_offerta, codice_offerta (codice offerta ARERA alfanumerico della CTE, es. 000142...), tipo_prezzo ('Fisso' o 'Indicizzato'), prezzo_f0_o_smc (prezzo fisso oppure spread se indicizzato), "
                 "prezzi F1/F2/F3 (se presenti, altrimenti uguali a prezzo_f0_o_smc), quota_fissa_annua (PCV o QVD in €/anno), "
                 "perdite_rete_incluse (True se già incluse, False se escluse), "
                 "durata_condizioni, penali_recesso, obblighi_vincoli, bonus_note, "
@@ -634,6 +654,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     with c1:
         st.markdown("**Consumi e Fornitura**")
         tipologia = st.selectbox("Tipologia", ["Luce", "Gas"], index=0 if b.tipologia.lower() == "luce" else 1)
+        pod_pdr = st.text_input("Codice POD (Luce) / PDR (Gas)", value=getattr(b, "pod_pdr", ""), placeholder="Es. IT001E...")
         mesi = st.number_input("Mesi fatturati", value=float(b.mesi_fatturati), step=0.5)
         consumo = st.number_input("Consumo fatturato (kWh o Smc)", value=float(b.consumo_totale))
         if tipologia == "Luce":
@@ -653,6 +674,9 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
 
     with c2:
         st.markdown("**Offerta & Voci Bolletta Attuale**")
+        att_nome_off = st.text_input("Nome Offerta Attuale", value=getattr(b, "nome_offerta_attuale", ""))
+        att_cod_off = st.text_input("Codice Offerta Attuale", value=getattr(b, "codice_offerta_attuale", ""))
+        att_scad_off = st.text_input("Scadenza Condizioni Economiche", value=getattr(b, "scadenza_offerta_attuale", ""))
         att_tipo_off = st.text_input("Tipo Offerta Attuale", value=getattr(b, "tipo_tariffa_attuale", "Non specificato"))
         att_prezzo_u = st.number_input("Prezzo Materia Attuale (€/kWh o €/Smc)", value=float(getattr(b, "prezzo_unitario_attuale", 0.0)), format="%.4f")
         att_pcv_anno = st.number_input("Commercializzazione Attuale (€/anno)", value=float(getattr(b, "commercializzazione_annua_attuale", 0.0)))
@@ -688,6 +712,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
 
     with c3:
         st.markdown(f"**Offerta Proposta: {c.nome_offerta}**")
+        cte_cod_off = st.text_input("Codice Offerta CTE", value=getattr(c, "codice_offerta", ""))
         tipo_prezzo = st.selectbox("Tipo Tariffa CTE", ["Fisso", "Indicizzato"], index=0 if c.tipo_prezzo.lower() == "fisso" else 1)
         val_default_indice = float(b.indice_pun_psv_periodo) if getattr(b, "indice_pun_psv_periodo", 0) > 0 else (pun_f0 if tipologia == "Luce" else psv_mese)
         indice_applicato = st.number_input(
@@ -833,6 +858,11 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         "cliente_email": cliente_email,
         "cliente_iban": cliente_iban.upper().strip(),
         "indirizzo": indirizzo_fornitura,
+        "pod_pdr": pod_pdr,
+        "nome_offerta_attuale": att_nome_off,
+        "codice_offerta_attuale": att_cod_off,
+        "scadenza_offerta_attuale": att_scad_off,
+        "codice_offerta_cte": cte_cod_off,
         "tipologia": tipologia,
         "periodo": b.periodo_riferimento,
         "mesi": mesi,
