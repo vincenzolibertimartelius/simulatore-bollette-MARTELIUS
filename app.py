@@ -8,6 +8,18 @@ from pydantic import BaseModel
 from fpdf import FPDF
 from pypdf import PdfReader
 
+def leggi_segreto(chiave, default=""):
+    try:
+        return st.secrets.get(chiave, os.environ.get(chiave, default))
+    except Exception:
+        return os.environ.get(chiave, default)
+
+def leggi_utenti():
+    try:
+        return leggi_utenti()
+    except Exception:
+        return {}
+
 st.set_page_config(page_title="Simulatore Bollette AI - Martelius", page_icon="⚡", layout="wide")
 
 class DatiBolletta(BaseModel):
@@ -187,9 +199,9 @@ def ottieni_modelli_disponibili(chiave):
     except Exception:
         return ["gemini-3.5-flash-lite"]
 
-admin_pwd = st.secrets.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", ""))
-utenti_dict = dict(st.secrets.get("utenti", {}))
-user_pwd_legacy = st.secrets.get("USER_PASSWORD", os.environ.get("USER_PASSWORD", ""))
+admin_pwd = leggi_segreto("ADMIN_PASSWORD", "")
+utenti_dict = leggi_utenti()
+user_pwd_legacy = leggi_segreto("USER_PASSWORD", "")
 
 if admin_pwd or utenti_dict or user_pwd_legacy:
     if "ruolo" not in st.session_state:
@@ -228,12 +240,12 @@ utente_corrente = st.session_state.get("utente_loggato", "")
 if is_admin:
     st.sidebar.success(f"👑 Admin: {utente_corrente}")
     st.sidebar.title("⚙️ Impostazioni Sistema")
-    api_key = st.sidebar.text_input("Gemini API Key (AI Studio)", value=st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", "")), type="password", key="sb_api")
+    api_key = st.sidebar.text_input("Gemini API Key (AI Studio)", value=leggi_segreto("GEMINI_API_KEY", ""), type="password", key="sb_api")
     modelli_attivi = ottieni_modelli_disponibili(api_key)
     modello_scelto = st.sidebar.selectbox("Modello Gemini", modelli_attivi, key="sb_mod")
 
     st.sidebar.subheader("🏢 Brand & Logo Aziendale")
-    intestazione_azienda = st.sidebar.text_input("Azienda / Brand su PDF", value=st.secrets.get("AZIENDA_NOME", "Martelius"), key="sb_az")
+    intestazione_azienda = st.sidebar.text_input("Azienda / Brand su PDF", value=leggi_segreto("AZIENDA_NOME", "Martelius"), key="sb_az")
     logo_upload = st.sidebar.file_uploader("Carica Logo Aziendale (PNG/JPG)", type=["png", "jpg", "jpeg"], key="sb_logo")
     if logo_upload:
         with open("logo.png", "wb") as f:
@@ -261,9 +273,9 @@ if is_admin:
             st.rerun()
 else:
     st.sidebar.info(f"👤 Consulente: {utente_corrente}")
-    api_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+    api_key = leggi_segreto("GEMINI_API_KEY", "")
     modello_scelto = "gemini-3.5-flash-lite"
-    intestazione_azienda = st.secrets.get("AZIENDA_NOME", "Martelius")
+    intestazione_azienda = leggi_segreto("AZIENDA_NOME", "Martelius")
     st.sidebar.markdown(f"**Azienda:** {intestazione_azienda}")
 
 st.sidebar.subheader("📇 I tuoi Recapiti su PDF")
