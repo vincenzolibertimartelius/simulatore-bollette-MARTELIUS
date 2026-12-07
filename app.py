@@ -198,55 +198,131 @@ api_key = st.sidebar.text_input("Gemini API Key (AI Studio)", value=st.secrets.g
 @st.cache_data(ttl=3600)
 def ottieni_modelli_disponibili(chiave):
     if not chiave:
-        return ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+        return ["gemini-3.5-flash-lite"]
     try:
         c = genai.Client(api_key=chiave)
-        lista = []
-        for m in c.models.list():
-            nome = m.name.replace("models/", "")
-            if "gemini" in nome and "embedding" not in nome and "imagen" not in nome and "veo" not in nome:
-                lista.append(nome)
-        preferiti = [x for x in lista if "flash" in x or "pro" in x]
-        return preferiti if preferiti else (lista if lista else ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+        lista = [m.name.replace("models/", "") for m in c.models.list() if "gemini" in m.name and "flash" in m.name]
+        return lista if lista else ["gemini-3.5-flash-lite"]
     except Exception:
-        return ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+        return ["gemini-3.5-flash-lite"]
 
-modelli_attivi = ottieni_modelli_disponibili(api_key)
-modello_scelto = st.sidebar.selectbox("Modello Gemini (rilevato)", modelli_attivi)
-intestazione_azienda = st.sidebar.text_input("Azienda / Brand su PDF", value="Martelius")
-consulente_nome = st.sidebar.text_input("Nome Consulente", placeholder="Es. Vincenzo Liberti")
-consulente_tel = st.sidebar.text_input("Telefono / WhatsApp Consulente", placeholder="Es. +39 333 1234567")
-consulente_email = st.sidebar.text_input("Email Consulente", placeholder="Es. v.liberti@martelius.it")
-logo_upload = st.sidebar.file_uploader("Carica Logo per PDF (PNG/JPG)", type=["png", "jpg", "jpeg"])
+# --- SISTEMA DI ACCESSO MULTI-UTENTE (ADMIN vs COLLABORATORI) ---
+admin_pwd = st.secrets.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", ""))
+utenti_dict = dict(st.secrets.get("utenti", {}))
+user_pwd_legacy = st.secrets.get("USER_PASSWORD", os.environ.get("USER_PASSWORD", ""))
 
-logo_attivo = None
-if logo_upload:
-    ext = logo_upload.name.split(".")[-1]
-    logo_attivo = f"logo_temp.{ext}"
-    with open(logo_attivo, "wb") as f:
-        f.write(logo_upload.read())
-elif os.path.exists("logo.png"):
-    logo_attivo = "logo.png"
-elif os.path.exists("logo.jpg"):
-    logo_attivo = "logo.jpg"
+if admin_pwd or utenti_dict or user_pwd_legacy:
+    if "ruolo" not in st.session_state:
+        st.session_state["ruolo"] = None
+        st.session_state["utente_loggato"] = ""
+    if st.session_state["ruolo"] is None:
+        st.title("🔒 Accesso Gestionale - Simulatore Bollette")
+        col_l1, col_l2 = st.columns([1, 1])
+        with col_l1:
+            username_in = st.text_input("Nome Utente (scrivi 'admin' per Amministratore)", value="")
+            pwd_in = st.text_input("Password:", type="password")
+            if st.button("Entra", type="primary"):
+                u_clean = username_in.strip().lower()
+                if admin_pwd and pwd_in == admin_pwd and u_clean in ["", "admin", "amministratore"]:
+                    st.session_state["ruolo"] = "admin"
+                    st.session_state["utente_loggato"] = "Amministratore"
+                    st.rerun()
+                elif u_clean in utenti_dict and pwd_in == utenti_dict[u_clean]:
+                    st.session_state["ruolo"] = "consulente"
+                    st.session_state["utente_loggato"] = username_in.strip().title()
+                    st.rerun()
+                elif user_pwd_legacy and pwd_in == user_pwd_legacy:
+                    st.session_state["ruolo"] = "consulente"
+                    st.session_state["utente_loggato"] = username_in.strip().title() or "Consulente"
+                    st.rerun()
+                else:
+                    st.error("Nome utente o password non corretti.")
+        st.stop()
+else:
+    st.session_state["ruolo"] = "admin"
+    st.session_state["utente_loggato"] = "Amministratore"
 
+is_admin = (st.session_state["ruolo"] == "admin")
+utente_corrente = st.session_state.get("utente_loggato", "")
+
+# --- BARRA LATERALE DIFFERENZIATA PER RUOLO ---
+if is_admin:
+    st.sidebar.success(f"👑 Admin: {utente_corrente}")
+    st.sidebar.title("⚙️ Impostazioni Sistema")
+    api_key = st.sidebar.text_input("Gemini API Key (AI Studio)", value=st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", "")), type="password")
+    modelli_attivi = ottieni_modelli_disponibili(api_key)
+    modello_scelto = st.sidebar.selectbox("Modello Gemini", modelli_attivi)
+
+    st.sidebar.subheader("🏢 Brand & Logo Aziendale")
+    intestazione_azienda = st.sidebar.text_input("Azienda / Brand su PDF", value=st.secrets.get("AZIENDA_NOME", "Martelius"))
+    logo_upload = st.sidebar.file_uploader("Carica Logo Aziendale (PNG/JPG)", type=["png", "jpg", "jpeg"])
+    if logo_upload:
+        with open("logo.png", "wb") as f:
+            f.write(logo_upload.read())
+        st.sidebar.success("Logo aggiornato!")
+
+    st.sidebar.subheader("📂 Gestione Archivio CTE")
+    cat_gest = st.sidebar.selectbox("Cartella da gestire:", [
+        "CTE ENERGIA DOM", "CTE GAS DOM", "CTE ENERGIA AU", "CTE GAS AU"
+    ])
+    path_gest = f"./CTE/{cat_gest}"
+    os.makedirs(path_gest, exist_ok=True)
+    nuove_cte = st.sidebar.file_uploader("Aggiungi nuovi PDF CTE", type=["pdf"], accept_multiple_files=True)
+    if nuove_cte:
+        for file_c in nuove_cte:
+            with open(os.path.join(path_gest, file_c.name), "wb") as f:
+                f.write(file_c.read())
+        st.sidebar.success(f"Caricate {len(nuove_cte)} CTE in {cat_gest}!")
+        st.rerun()
+
+    esistenti = sorted([f for f in os.listdir(path_gest) if f.lower().endswith(".pdf")])
+    if esistenti:
+        da_eliminare = st.sidebar.selectbox("Rimuovi CTE obsoleta:", ["-- Seleziona --"] + esistenti)
+        if da_eliminare != "-- Seleziona --" and st.sidebar.button("🗑️ Elimina CTE selezionata"):
+            os.remove(os.path.join(path_gest, da_eliminare))
+            st.sidebar.warning(f"Eliminata: {da_eliminare}")
+            st.rerun()
+else:
+    st.sidebar.info(f"👤 Consulente: {utente_corrente}")
+    api_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+    modello_scelto = "gemini-3.5-flash-lite"
+    intestazione_azienda = st.secrets.get("AZIENDA_NOME", "Martelius")
+    st.sidebar.markdown(f"**Azienda:** {intestazione_azienda}")
+
+st.sidebar.subheader("📇 I tuoi Recapiti su PDF")
+default_nome_cons = "" if is_admin else utente_corrente
+consulente_nome = st.sidebar.text_input("Nome e Cognome Consulente", value=default_nome_cons, placeholder="Es. Mario Rossi")
+consulente_tel = st.sidebar.text_input("Telefono / WhatsApp", placeholder="Es. +39 333 1234567")
+consulente_email = st.sidebar.text_input("Email", placeholder="Es. m.rossi@martelius.it")
+
+logo_attivo = next((f for f in os.listdir(".") if f.lower() in ["logo.png", "logo.jpg", "logo.jpeg"]), None)
 if logo_attivo:
-    st.sidebar.image(logo_attivo, width=140, caption="Logo attivo per la stampa")
+    st.sidebar.image(logo_attivo, width=130)
 
-st.sidebar.subheader("📊 Parametri ARERA / Indici")
-with st.sidebar.expander("Parametri Luce (ARERA / PUN)", expanded=False):
-    pun_f0 = st.number_input("PUN Monorario (€/kWh)", value=0.115, format="%.4f")
-    dispacciamento = st.number_input("Dispacciamento PD (€/kWh)", value=0.012, format="%.4f")
-    trasporto_var_luce = st.number_input("Trasporto quota energia (€/kWh)", value=0.011, format="%.4f")
-    trasporto_pot_luce = st.number_input("Trasporto quota potenza (€/kW/mese)", value=1.85, format="%.2f")
-    trasporto_fissa_luce = st.number_input("Trasporto quota fissa (€/mese)", value=1.80, format="%.2f")
-    oneri_luce = st.number_input("Oneri di sistema ASOS+ARIM (€/kWh)", value=0.031, format="%.4f")
+if admin_pwd or utenti_dict or user_pwd_legacy:
+    if st.sidebar.button("🚪 Esci / Cambia Utente"):
+        st.session_state["ruolo"] = None
+        st.session_state["utente_loggato"] = ""
+        st.rerun()
 
-with st.sidebar.expander("Parametri Gas (ARERA / PSV)", expanded=False):
-    psv_mese = st.number_input("Indice PSV (€/Smc)", value=0.390, format="%.4f")
-    trasporto_var_gas = st.number_input("Trasporto e distribuzione (€/Smc)", value=0.145, format="%.4f")
-    trasporto_fissa_gas = st.number_input("Trasporto quota fissa (€/mese)", value=6.50, format="%.2f")
-    oneri_gas = st.number_input("Oneri di sistema gas (€/Smc)", value=0.035, format="%.4f")
+if is_admin:
+    st.sidebar.subheader("📊 Parametri ARERA / Indici")
+    with st.sidebar.expander("Parametri Luce (ARERA / PUN)", expanded=False):
+        pun_f0 = st.number_input("PUN Monorario (€/kWh)", value=0.115, format="%.4f")
+        dispacciamento = st.number_input("Dispacciamento PD (€/kWh)", value=0.012, format="%.4f")
+        trasporto_var_luce = st.number_input("Trasporto quota energia (€/kWh)", value=0.011, format="%.4f")
+        trasporto_pot_luce = st.number_input("Trasporto quota potenza (€/kW/mese)", value=1.85, format="%.2f")
+        trasporto_fissa_luce = st.number_input("Trasporto quota fissa (€/mese)", value=1.80, format="%.2f")
+        oneri_luce = st.number_input("Oneri di sistema ASOS+ARIM (€/kWh)", value=0.031, format="%.4f")
+
+    with st.sidebar.expander("Parametri Gas (ARERA / PSV)", expanded=False):
+        psv_mese = st.number_input("Indice PSV (€/Smc)", value=0.390, format="%.4f")
+        trasporto_var_gas = st.number_input("Trasporto e distribuzione (€/Smc)", value=0.145, format="%.4f")
+        trasporto_fissa_gas = st.number_input("Trasporto quota fissa (€/mese)", value=6.50, format="%.2f")
+        oneri_gas = st.number_input("Oneri di sistema gas (€/Smc)", value=0.035, format="%.4f")
+else:
+    pun_f0, dispacciamento, trasporto_var_luce, trasporto_pot_luce, trasporto_fissa_luce, oneri_luce = 0.115, 0.012, 0.011, 1.85, 1.80, 0.031
+    psv_mese, trasporto_var_gas, trasporto_fissa_gas, oneri_gas = 0.390, 0.145, 6.50, 0.035
 
 def estrai_testo_pdf(file_bytes):
     reader = PdfReader(io.BytesIO(file_bytes))
@@ -281,11 +357,15 @@ def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
 
 st.title("⚡ Simulatore Bollette Luce & Gas")
 
+root_cte = next((d for d in os.listdir(".") if os.path.isdir(d) and d.lower() == "cte"), "CTE")
+os.makedirs(root_cte, exist_ok=True)
+sottocartelle_esistenti = {d.upper(): os.path.join(root_cte, d) for d in os.listdir(root_cte) if os.path.isdir(os.path.join(root_cte, d))}
+
 CARTELLE_CTE = {
-    "CTE ENERGIA DOM (Energia Domestico)": "./CTE/CTE ENERGIA DOM",
-    "CTE GAS DOM (Gas Domestico)": "./CTE/CTE GAS DOM",
-    "CTE ENERGIA AU (Energia Business / Altri Usi)": "./CTE/CTE ENERGIA AU",
-    "CTE GAS AU (Gas Business / Altri Usi)": "./CTE/CTE GAS AU",
+    "CTE ENERGIA DOM (Energia Domestico)": sottocartelle_esistenti.get("CTE ENERGIA DOM", os.path.join(root_cte, "CTE ENERGIA DOM")),
+    "CTE GAS DOM (Gas Domestico)": sottocartelle_esistenti.get("CTE GAS DOM", os.path.join(root_cte, "CTE GAS DOM")),
+    "CTE ENERGIA AU (Energia Business / Altri Usi)": sottocartelle_esistenti.get("CTE ENERGIA AU", os.path.join(root_cte, "CTE ENERGIA AU")),
+    "CTE GAS AU (Gas Business / Altri Usi)": sottocartelle_esistenti.get("CTE GAS AU", os.path.join(root_cte, "CTE GAS AU")),
 }
 for path_c in CARTELLE_CTE.values():
     os.makedirs(path_c, exist_ok=True)
