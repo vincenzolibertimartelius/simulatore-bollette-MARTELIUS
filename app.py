@@ -558,21 +558,19 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         imponibile_con_accise_att = round(netto_canone_att / (1.0 + aliq), 2) if aliq > 0 else netto_canone_att
         iva_scorporata_att = round(netto_canone_att - imponibile_con_accise_att, 2)
 
-        # Se Gemini ha estratto sia accise che IVA separate e la loro somma torna col totale, usiamo quelle; altrimenti scorporiamo dal blocco unico Accisa+IVA
         imp_voci_att = att_materia + att_fissa_vendita + att_trasporto_oneri + att_potenza
         acc_estratta = float(b.spesa_accise_attuale)
         iva_estratta = float(b.spesa_iva_attuale)
 
         if acc_estratta > 0 and iva_estratta > 0 and abs((imp_voci_att + acc_estratta + iva_estratta + can_estratto) - tot_estratto) < 1.0:
-            acc_default = acc_estratta
-            iva_default = iva_estratta
+            att_accise = acc_estratta
+            att_iva = iva_estratta
         else:
-            acc_default = max(0.0, round(imponibile_con_accise_att - imp_voci_att, 2))
-            iva_default = iva_scorporata_att
+            att_accise = max(0.0, round(imponibile_con_accise_att - imp_voci_att, 2))
+            att_iva = iva_scorporata_att
 
-        att_accise = st.number_input("5. Accise e Imposte attuali (€)", value=acc_default)
-        att_iva = st.number_input("6. IVA attuale (€)", value=iva_default)
-        att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=can_estratto)
+        st.caption(f"5. Accise attuali scorporate: **{att_accise:.2f} €**  |  6. IVA attuale ({aliquota_iva_pct:.0f}%): **{att_iva:.2f} €**")
+        att_canone_rai = st.number_input("Canone RAI addebitato (€ - esente IVA)", value=can_estratto)
         tot_attuale = st.number_input("Totale bolletta attuale (€)", value=tot_estratto)
 
     with c3:
@@ -626,15 +624,20 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (indice_applicato + prezzo_cte)
         moltiplicatore_perdite = 1.0 if perdite else 1.10
         vendita_consumi_sim = (consumo * prezzo_effettivo * moltiplicatore_perdite) + (consumo * dispacciamento_sim)
-        if mantieni_arera and (att_trasporto_oneri + att_potenza + att_accise) > 0:
+        # Accise: franchigia 150 kWh/mese solo per Domestico Residente con potenza <= 3 kW; per Non Residente si paga su tutti i kWh
+        kwh_esenti = (150.0 * mesi) if (residente and potenza <= 3.0) else 0.0
+        accise = max(0.0, consumo - kwh_esenti) * 0.0227
+
+        if mantieni_arera and (att_trasporto_oneri + att_potenza) > 0:
             trasporto_oneri_sim = att_trasporto_oneri
             quota_potenza_sim = att_potenza
-            accise = att_accise
+            if att_accise > 0 and ("residente" in b.uso.lower() and "non" not in b.uso.lower()) == residente:
+                accise = att_accise
         else:
-            trasporto_oneri_sim = (consumo * trasporto_var_luce) + (trasporto_fissa_luce * mesi) + (consumo * oneri_luce)
+            # Tariffa TDNR: per Non Residente gli oneri fissi ARERA sono ~135 EUR/anno vs ~70 EUR/anno del Residente
+            quota_fissa_oneri_tdnr = (70.0 / 12.0 * mesi) if residente else (135.0 / 12.0 * mesi)
+            trasporto_oneri_sim = (consumo * trasporto_var_luce) + (trasporto_fissa_luce * mesi) + (consumo * oneri_luce) + quota_fissa_oneri_tdnr
             quota_potenza_sim = potenza * trasporto_pot_luce * mesi
-            kwh_esenti = (150.0 * mesi) if (residente and potenza <= 3.0) else 0.0
-            accise = max(0.0, consumo - kwh_esenti) * 0.0227
     else:
         prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (indice_applicato + prezzo_cte)
         vendita_consumi_sim = consumo * prezzo_effettivo
@@ -660,7 +663,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
 
     imponibile = max(0.0, materia_tot_sim - sconto_manuale + trasporto_oneri_sim + quota_potenza_sim + accise)
     iva = imponibile * (aliquota_iva_pct / 100.0)
-    canone_sim = att_canone_rai
+    canone_sim = 0.0 if (tipologia == "Luce" and not residente) else att_canone_rai
     totale_simulato = imponibile + iva + canone_sim
 
     differenza_periodo = totale_simulato - tot_attuale
