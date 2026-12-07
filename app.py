@@ -307,7 +307,7 @@ if admin_pwd or utenti_dict or user_pwd_legacy:
 else:
     st.session_state["ruolo"] = "admin"
     st.session_state["utente_loggato"] = "Amministratore"
-                    st.session_state["username_key"] = "admin"
+    st.session_state["username_key"] = "admin"
 
 is_admin = (st.session_state["ruolo"] == "admin")
 utente_corrente = st.session_state.get("utente_loggato", "")
