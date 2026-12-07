@@ -190,8 +190,8 @@ def crea_pdf_report(dati, logo_path=None):
 
 @st.cache_data(ttl=3600)
 def ottieni_modelli_disponibili(chiave):
-    if not chiave:
-        return ["gemini-3.5-flash-lite"]
+    if not chiave or not str(chiave).startswith("AIza"):
+        return ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
     try:
         c = genai.Client(api_key=chiave)
         lista = [m.name.replace("models/", "") for m in c.models.list() if "gemini" in m.name and "flash" in m.name]
@@ -360,6 +360,66 @@ for path_c in CARTELLE_CTE.values():
     os.makedirs(path_c, exist_ok=True)
 
 default_cat_idx = 0
+if "dati_bolletta" in st.session_state:
+    b_tmp = st.session_state["dati_bolletta"]
+    is_gas = "gas" in b_tmp.tipologia.lower()
+    is_au = any(k in b_tmp.uso.lower() for k in ["altri", "business", "azienda", "impresa", "non domestico"])
+    if not is_gas and not is_au:
+        default_cat_idx = 0
+    elif is_gas and not is_au:
+        default_cat_idx = 1
+    elif not is_gas and is_au:
+        default_cat_idx = 2
+    else:
+        default_cat_idx = 3
+
+col1, col2 = st.columns(2)
+with col1:
+    st.subheader("1. Carica Bolletta Cliente")
+    file_bolletta = st.file_uploader("Trascina qui il PDF della bolletta", type=["pdf"])
+
+with col2:
+    st.subheader("2. Seleziona Categoria e CTE")
+    categoria_scelta = st.selectbox("Categoria Offerta / Cartella:", list(CARTELLE_CTE.keys()), index=default_cat_idx)
+    cartella_cte = CARTELLE_CTE[categoria_scelta]
+    files_cte = sorted([f for f in os.listdir(cartella_cte) if f.lower().endswith(".pdf")])
+
+    if files_cte:
+        cte_scelta = st.selectbox(f"Offerte disponibili ({len(files_cte)}):", files_cte)
+    else:
+        st.warning(f"Nessun PDF nella cartella '{os.path.basename(cartella_cte)}'.")
+        cte_scelta = None
+
+if file_bolletta and cte_scelta and api_key:
+    if st.button("🔍 Analizza Bolletta e CTE con Gemini", type="primary"):
+        client = genai.Client(api_key=api_key)
+        with st.spinner("Lettura bolletta e analisi CTE con Gemini in corso..."):
+            prompt_bolletta = (
+                "Estrai tutti i dati dalla bolletta italiana allegata (guarda Bolletta Sintetica e Scontrino dell'energia). "
+                "Indica tipologia ('Luce' o 'Gas'), uso, regione italiana, indirizzo_fornitura completo (via/piazza, civico, CAP, comune e provincia), periodo, numero di mesi fatturati, "
+                "potenza kW (0 se gas), consumo totale fatturato, fasce F1/F2/F3 (0 se monorario o gas), "
+                "consumo annuo stimato e le singole voci di spesa attuali in euro: "
+                "spesa_materia_attuale, spesa_trasporto_attuale, spesa_oneri_attuale, spesa_accise_attuale, "
+                "spesa_iva_attuale, canone_rai_attuale (0 se non presente), totale_bolletta_attuale, "
+                "indice_pun_psv_periodo (valore medio in €/kWh del PUN per la luce oppure in €/Smc del PSV per il gas relativo al periodo fatturato), "
+                "tipo_tariffa_attuale ('Fisso', 'Indicizzato' o 'Non specificato'), "
+                "prezzo_unitario_attuale (corrispettivo medio materia energia/gas applicato nella bolletta attuale, 0 se non leggibile), "
+                "commercializzazione_annua_attuale (quota fissa vendita/PCV/QVD attuale riportata su base annua in €/anno, 0 se non leggibile), "
+                "dispacciamento_attuale (corrispettivo di dispacciamento PD applicato dal fornitore attuale in €/kWh per la luce, 0 se gas o non leggibile)."
+            )
+            st.session_state["dati_bolletta"] = analizza_pdf_gemini(file_bolletta.read(), prompt_bolletta, DatiBolletta, client)
+
+            with open(os.path.join(cartella_cte, cte_scelta), "rb") as f_cte:
+                prompt_cte = (
+                    "Estrai in dettaglio tutte le condizioni economiche e contrattuali da questa CTE italiana. Indica: "
+                    "nome_offerta, tipo_prezzo ('Fisso' o 'Indicizzato'), prezzo_f0_o_smc (prezzo fisso oppure spread se indicizzato), "
+                    "prezzi F1/F2/F3 (se presenti, altrimenti uguali a prezzo_f0_o_smc), quota_fissa_annua (PCV o QVD in €/anno), "
+                    "perdite_rete_incluse (True se già incluse, False se escluse), "
+                    "durata_condizioni, penali_recesso, obblighi_vincoli, bonus_note, "
+                    "formula_prezzo (scrivi in modo chiaro la struttura economica e la formula di calcolo della CTE)."
+                )
+                st.session_state["dati_cte"] = analizza_pdf_gemini(f_cte.read(), prompt_cte, DatiCTE, client)
+
 if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     b = st.session_state["dati_bolletta"]
     c = st.session_state["dati_cte"]
