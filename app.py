@@ -330,26 +330,30 @@ def estrai_testo_pdf(file_bytes):
 def analizza_pdf_gemini(file_bytes, prompt, schema_class, client):
     testo_pdf = estrai_testo_pdf(file_bytes)
     contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"] if len(testo_pdf.strip()) > 100 else [types.Part.from_bytes(data=file_bytes, mime_type="application/pdf"), prompt]
-    lista_base = ottieni_modelli_disponibili(api_key) + ["gemini-3.8-flash"]
-    modelli = list(dict.fromkeys([modello_scelto] + lista_base))
+    lista_base = ottieni_modelli_disponibili(api_key) + ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    modelli = list(dict.fromkeys([modello_scelto] + [m for m in lista_base if "lite" not in m or m in lista_base]))
     ultimo_errore = None
     for modello in modelli:
-        try:
-            response = client.models.generate_content(
-                model=modello,
-                contents=contenuto,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=schema_class,
-                    temperature=0,
-                ),
-            )
-            return response.parsed
-        except Exception as e:
-            ultimo_errore = e
-            time.sleep(1.5)
-            continue
-    st.error(f"Dettaglio errore API Gemini: {ultimo_errore}")
+        for tentativo in range(3):
+            try:
+                response = client.models.generate_content(
+                    model=modello,
+                    contents=contenuto,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema_class,
+                        temperature=0,
+                    ),
+                )
+                return response.parsed
+            except Exception as e:
+                ultimo_errore = e
+                msg = str(e)
+                if "503" in msg or "429" in msg or "UNAVAILABLE" in msg:
+                    time.sleep(2 * (tentativo + 1))
+                    continue
+                break
+    st.error(f"Server AI momentaneamente occupato ({ultimo_errore}). Riprova tra qualche secondo.")
     st.stop()
 
 st.title("⚡ Simulatore Bollette Luce & Gas")
