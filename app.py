@@ -67,13 +67,39 @@ class DatiCTE(BaseModel):
     formula_prezzo: str
 
 AMBITI_GAS = {
-    "Nord Occidentale (Piemonte, Valle d'Aosta, Liguria)": {"addizionale_reg": 0.0258},
-    "Nord Orientale (Lombardia, Trentino-AA, Veneto, Friuli-VG, Emilia-Romagna)": {"addizionale_reg": 0.0258},
-    "Centrale (Toscana, Umbria, Marche)": {"addizionale_reg": 0.0310},
-    "Centro-Sud Orientale (Abruzzo, Molise, Puglia, Basilicata)": {"addizionale_reg": 0.0258},
-    "Centro-Sud Occidentale (Lazio, Campania)": {"addizionale_reg": 0.0310},
-    "Meridionale (Calabria, Sicilia, Sardegna)": {"addizionale_reg": 0.0258},
+    "Lombardia (Addizionale Regionale abolita = 0)": {"addizionale_reg": 0.0000, "scaglioni": (0.044, 0.175, 0.170, 0.150)},
+    "Nord Occidentale (Piemonte, Valle d'Aosta, Liguria)": {"addizionale_reg": 0.0258, "scaglioni": (0.044, 0.175, 0.170, 0.150)},
+    "Nord Orientale (Veneto, Trentino-AA, Friuli-VG, Emilia-Romagna)": {"addizionale_reg": 0.0258, "scaglioni": (0.044, 0.175, 0.170, 0.150)},
+    "Centrale (Toscana, Umbria, Marche)": {"addizionale_reg": 0.0310, "scaglioni": (0.038, 0.135, 0.120, 0.100)},
+    "Centro-Sud Orientale (Abruzzo, Molise, Puglia, Basilicata)": {"addizionale_reg": 0.0258, "scaglioni": (0.038, 0.135, 0.120, 0.100)},
+    "Centro-Sud Occidentale (Lazio, Campania)": {"addizionale_reg": 0.0310, "scaglioni": (0.038, 0.135, 0.120, 0.100)},
+    "Meridionale (Calabria, Sicilia, Sardegna)": {"addizionale_reg": 0.0258, "scaglioni": (0.038, 0.135, 0.120, 0.100)},
 }
+
+def calcola_accisa_gas(smc, mesi_fatt, ambito_nome, is_domestico):
+    if smc <= 0:
+        return 0.0
+    dati_amb = AMBITI_GAS[ambito_nome]
+    add_reg = dati_amb["addizionale_reg"]
+    if not is_domestico:
+        return smc * (0.0125 + add_reg)
+    # Scaglioni annui riproporzionati ai mesi fatturati: 0-120, 121-480, 481-1560, >1560
+    f = max(mesi_fatt, 1.0) / 12.0
+    s1, s2, s3 = 120.0 * f, 480.0 * f, 1560.0 * f
+    a1, a2, a3, a4 = dati_amb["scaglioni"]
+    acc = 0.0
+    q1 = min(smc, s1)
+    acc += q1 * a1
+    if smc > s1:
+        q2 = min(smc - s1, s2 - s1)
+        acc += q2 * a2
+    if smc > s2:
+        q3 = min(smc - s2, s3 - s2)
+        acc += q3 * a3
+    if smc > s3:
+        q4 = smc - s3
+        acc += q4 * a4
+    return acc + (smc * add_reg)
 
 def crea_pdf_report(dati, logo_path=None):
     def pulisci(txt):
@@ -460,7 +486,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
             ambito_scelto = st.selectbox("Ambito Regionale Gas", list(AMBITI_GAS.keys()))
         is_dom = "domestico" in b.uso.lower()
         opzioni_iva = ["10% (Uso Domestico)", "22% (Business / Altri Usi / Non Residente)", "Mista Gas Domestico (10% fino 480 Smc/anno, 22% eccedenza)"]
-        idx_iva_def = 0 if is_dom else 1
+        idx_iva_def = (2 if tipologia == "Gas" else 0) if is_dom else 1
         regime_iva = st.selectbox("Regime IVA Cliente", opzioni_iva, index=idx_iva_def)
 
     with c2:
@@ -546,7 +572,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         else:
             trasporto = (consumo * trasporto_var_gas) + (trasporto_fissa_gas * mesi)
             oneri = consumo * oneri_gas
-            accise = (consumo * 0.044) + (consumo * AMBITI_GAS[ambito_scelto]["addizionale_reg"])
+            accise = calcola_accisa_gas(consumo, mesi, ambito_scelto, "domestico" in b.uso.lower())
 
     if tipo_sconto == "Importo fisso nel periodo (€)":
         sconto_manuale = valore_sconto
@@ -563,13 +589,15 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     elif regime_iva.startswith("22%"):
         iva = imponibile * 0.22
     else:
-        # Gas domestico: quota proporzionale fino a 480 Smc/anno (40 Smc/mese) al 10%, eccedenza al 22%
+        # Gas domestico: 10% sui consumi variabili fino a 480 Smc/anno (40 Smc/mese), 22% su quote fisse ed eccedenza
         soglia_smc = 40.0 * mesi
+        quote_fisse_tot = ((quota_fissa_anno / 12.0) * mesi) + (trasporto_fissa_gas * mesi if not mantieni_arera else 0.0)
+        parte_variabile = max(0.0, imponibile - quote_fisse_tot)
         if consumo <= soglia_smc or consumo <= 0:
-            iva = imponibile * 0.10
+            iva = (parte_variabile * 0.10) + (quote_fisse_tot * 0.22)
         else:
             quota_10 = soglia_smc / consumo
-            iva = (imponibile * quota_10 * 0.10) + (imponibile * (1.0 - quota_10) * 0.22)
+            iva = (parte_variabile * quota_10 * 0.10) + (parte_variabile * (1.0 - quota_10) * 0.22) + (quote_fisse_tot * 0.22)
     canone_sim = att_canone_rai
     totale_simulato = imponibile + iva + canone_sim
 
