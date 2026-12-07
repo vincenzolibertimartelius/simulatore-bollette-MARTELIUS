@@ -407,6 +407,7 @@ if file_bolletta and cte_scelta and api_key:
                     "formula_prezzo (scrivi in modo chiaro la struttura economica e la formula di calcolo della CTE)."
                 )
                 st.session_state["dati_cte"] = analizza_pdf_gemini(f_cte.read(), prompt_cte, DatiCTE, client)
+    tabella_voci = [{"Voce": "Spesa Materia Energia / Gas", "Attuale": att_materia, "Simulata": materia_energia, "Differenza": materia_energia - att_materia}, {"Voce": "Trasporto e Gestione Contatore", "Attuale": att_trasporto, "Simulata": trasporto, "Differenza": trasporto - att_trasporto}, {"Voce": "Oneri di Sistema", "Attuale": att_oneri, "Simulata": oneri, "Differenza": oneri - att_oneri}, {"Voce": "Accise e Imposte", "Attuale": att_accise, "Simulata": accise, "Differenza": accise - att_accise}, {"Voce": "IVA", "Attuale": att_iva, "Simulata": iva, "Differenza": iva - att_iva}]
     st.dataframe(
         tabella_voci,
         column_config={
