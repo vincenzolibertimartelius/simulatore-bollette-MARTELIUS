@@ -379,8 +379,8 @@ def chiama_gemini_strutturato(file_bytes, prompt, schema_class, chiave_api, mod_
     client = get_gemini_client(chiave_api)
     pdf_ridotto = riduci_pdf_pagine(file_bytes, max_pagine=2)
     testo_pdf = estrai_testo_pdf(pdf_ridotto, max_pagine=2)
-    # Usa il testo veloce ogni volta che il PDF contiene testo leggibile (>150 caratteri); passa a visione solo per PDF scansionati
-    if len(testo_pdf.strip()) > 150:
+    # Usa visione diretta quando richiesta (bollette) o se il PDF e una scansione/foto
+    if not usa_visione and len(testo_pdf.strip()) > 150:
         contenuto = [f"{prompt}\n\nTESTO DOCUMENTO:\n{testo_pdf}"]
     else:
         contenuto = [types.Part.from_bytes(data=pdf_ridotto, mime_type="application/pdf"), prompt]
@@ -462,21 +462,23 @@ if file_bolletta and cte_scelta and api_key:
     if st.button("🔍 Analizza Bolletta e CTE con Gemini", type="primary"):
         with st.spinner("Analisi rapida in corso (2-4 secondi)..."):
             prompt_bolletta = (
-                "Analizza visivamente lo SCONTRINO DELL'ENERGIA e il riepilogo fiscale di questa bolletta italiana. "
-                "Separa le voci esattamente in questo modo (in Euro, al netto di IVA): "
-                "ATTENZIONE: non duplicare mai lo stesso importo su due voci diverse. Estrai dal dettaglio dello Scontrino dell'Energia e Riepilogo Fiscale (in Euro, netto IVA): "
-                "1) spesa_materia_attuale: SOLO la quota consumi della vendita energia/gas (materia prima variabile, ESCLUSA la commercializzazione fissa); "
-                "2) spesa_quota_fissa_vendita_attuale: SOLO la quota fissa di vendita / commercializzazione (PCV o QVD) del periodo fatturato (0 se non distinguibile); "
-                "3) spesa_trasporto_attuale: la spesa per trasporto, gestione contatore e oneri di sistema (ESCLUSA la quota potenza); "
-                "4) spesa_oneri_attuale: 0 (gia incluso in spesa_trasporto_attuale); "
-                "5) spesa_quota_potenza_attuale: SOLO la quota potenza (kW impegnati) per la luce (0 se gas); "
-                "6) spesa_accise_attuale: SOLO le accise e addizionali regionali (se nello scontrino c'e solo la riga unica 'Accisa e IVA', metti qui le accise e metti l'IVA in spesa_iva_attuale, oppure metti tutto il blocco in spesa_iva_attuale e 0 qui); "
-                "7) spesa_iva_attuale: l'importo dell'IVA della bolletta (10% o 22%); "
-                "8) canone_rai_attuale: Canone TV/RAI se addebitato (altrimenti 0); "
-                "9) totale_bolletta_attuale: totale complessivo della bolletta. "
-                "Estrai inoltre: intestatario, cf_piva, tipologia ('Luce' o 'Gas'), uso, regione, indirizzo_fornitura completo, "
-                "periodo_riferimento, mesi_fatturati, potenza_kw, consumo_totale, consumo_f1, consumo_f2, consumo_f3, consumo_annuo_stimato, "
-                "indice_pun_psv_periodo (PUN medio €/kWh o PSV medio €/Smc del periodo), tipo_tariffa_attuale ('Fisso', 'Indicizzato' o 'Non specificato'), "
+                "Analizza visivamente lo SCONTRINO DELL'ENERGIA di questa bolletta italiana. "
+                "ATTENZIONE ALLA STRUTTURA DELLO SCONTRINO: ogni sezione ha un totale generale e sotto le righe 'di cui...'. "
+                "Devi estrarre i SOTTO-IMPORTI 'di cui...' e NON il totale della sezione: "
+                "1) spesa_materia_attuale: nella sezione QUOTA CONSUMI, leggi SOLO la riga 'di cui spesa per la vendita di energia elettrica/gas' (es. 166.95, NON il totale quota consumi 194.20); "
+                "2) spesa_quota_fissa_vendita_attuale: nella sezione QUOTA FISSA E QUOTA POTENZA -> Quota fissa, leggi SOLO la riga 'di cui spesa per la vendita di energia elettrica/gas' (es. 24.19, NON il totale quota fissa 28.03); "
+                "3) spesa_trasporto_attuale: SOMMA delle due righe 'di cui spesa per la rete e gli oneri generali di sistema' sotto Quota consumi (es. 27.25) E sotto Quota fissa (es. 3.84) -> totale es. 31.09 (ESCLUSA la quota potenza); "
+                "4) spesa_oneri_attuale: 0 (gia sommato in spesa_trasporto_attuale); "
+                "5) spesa_quota_potenza_attuale: nella sezione Quota potenza, leggi SOLO l'importo della Quota potenza / rete e oneri (es. 11.86 per la luce, 0 se gas); "
+                "6) spesa_accise_attuale: 0 se nello scontrino c'e la voce unica 'ACCISE E IVA' (verra scorporata matematicamente), oppure l'importo delle sole accise se separate; "
+                "7) spesa_iva_attuale: l'importo totale della riga 'ACCISE E IVA' (es. 33.34) oppure della sola IVA se separata; "
+                "8) canone_rai_attuale: Canone di abbonamento alla televisione / RAI se presente (es. 9.00, altrimenti 0); "
+                "9) totale_bolletta_attuale: il TOTALE DA PAGARE finale comprensivo di tutto (es. 276.43). "
+                "Estrai inoltre: intestatario (nome/ragione sociale), cf_piva (Codice Fiscale o Partita IVA), tipologia ('Luce' o 'Gas'), "
+                "uso ('Domestico residente', 'Domestico non residente' o 'Altri usi'), regione, indirizzo_fornitura completo, "
+                "periodo_riferimento, mesi_fatturati (es. 2.0 per bimestrale / 61 giorni), potenza_kw (es. 3.0), consumo_totale (es. 569), "
+                "consumo_f1, consumo_f2, consumo_f3, consumo_annuo_stimato, "
+                "indice_pun_psv_periodo (PUN medio €/kWh o PSV medio €/Smc del periodo), tipo_tariffa_attuale ('Fisso' o 'Indicizzato'), "
                 "prezzo_unitario_attuale (€/kWh o €/Smc), commercializzazione_annua_attuale (€/anno), dispacciamento_attuale (€/kWh)."
             )
             prompt_cte = (
