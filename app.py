@@ -457,3 +457,199 @@ if file_bolletta and cte_scelta and api_key:
     )
 elif not api_key:
     st.info("👈 Inserisci la tua Gemini API Key nella barra laterale a sinistra per iniziare.")
+if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
+    b = st.session_state["dati_bolletta"]
+    c = st.session_state["dati_cte"]
+
+    st.divider()
+    st.subheader("3. Verifica Dati Estratti (Modificabili)")
+
+    nc1, nc2 = st.columns(2)
+    with nc1:
+        nome_cliente = st.text_input("Nome Cliente (opzionale, comparirà sul PDF)", placeholder="Es. Mario Rossi")
+    with nc2:
+        indirizzo_fornitura = st.text_input("Indirizzo di Fornitura (estratto dalla bolletta)", value=getattr(b, "indirizzo_fornitura", ""))
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown("**Consumi e Fornitura**")
+        tipologia = st.selectbox("Tipologia", ["Luce", "Gas"], index=0 if b.tipologia.lower() == "luce" else 1)
+        mesi = st.number_input("Mesi fatturati", value=float(b.mesi_fatturati), step=0.5)
+        consumo = st.number_input("Consumo fatturato (kWh o Smc)", value=float(b.consumo_totale))
+        if tipologia == "Luce":
+            potenza = st.number_input("Potenza impegnata (kW)", value=float(b.potenza_kw if b.potenza_kw > 0 else 3.0))
+            residente = st.checkbox("Domestico Residente", value="residente" in b.uso.lower() and "non" not in b.uso.lower())
+        else:
+            ambito_scelto = st.selectbox("Ambito Regionale Gas", list(AMBITI_GAS.keys()))
+
+    with c2:
+        st.markdown("**Offerta & Voci Bolletta Attuale**")
+        att_tipo_off = st.text_input("Tipo Offerta Attuale", value=getattr(b, "tipo_tariffa_attuale", "Non specificato"))
+        att_prezzo_u = st.number_input("Prezzo Materia Attuale (€/kWh o €/Smc)", value=float(getattr(b, "prezzo_unitario_attuale", 0.0)), format="%.4f")
+        att_pcv_anno = st.number_input("Commercializzazione Attuale (€/anno)", value=float(getattr(b, "commercializzazione_annua_attuale", 0.0)))
+        if tipologia == "Luce":
+            att_disp = st.number_input("Dispacciamento Attuale in bolletta (€/kWh)", value=float(getattr(b, "dispacciamento_attuale", 0.0)), format="%.4f")
+        att_materia = st.number_input("Spesa Materia Energia/Gas attuale (€)", value=float(b.spesa_materia_attuale))
+        att_trasporto = st.number_input("Trasporto e Contatore attuale (€)", value=float(b.spesa_trasporto_attuale))
+        att_oneri = st.number_input("Oneri di Sistema attuale (€)", value=float(b.spesa_oneri_attuale))
+        att_accise = st.number_input("Accise/Imposte attuali (€)", value=float(b.spesa_accise_attuale))
+        att_iva = st.number_input("IVA attuale (€)", value=float(b.spesa_iva_attuale))
+        att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=float(getattr(b, "canone_rai_attuale", 0.0)))
+        tot_attuale = st.number_input("Totale bolletta attuale (€)", value=float(b.totale_bolletta_attuale))
+
+    with c3:
+        st.markdown(f"**Offerta Proposta: {c.nome_offerta}**")
+        tipo_prezzo = st.selectbox("Tipo Tariffa CTE", ["Fisso", "Indicizzato"], index=0 if c.tipo_prezzo.lower() == "fisso" else 1)
+        val_default_indice = float(b.indice_pun_psv_periodo) if getattr(b, "indice_pun_psv_periodo", 0) > 0 else (pun_f0 if tipologia == "Luce" else psv_mese)
+        indice_applicato = st.number_input(
+            f"Indice {'PUN' if tipologia == 'Luce' else 'PSV'} del periodo (€/{'kWh' if tipologia == 'Luce' else 'Smc'})",
+            value=val_default_indice,
+            format="%.4f",
+        )
+        prezzo_cte = st.number_input("Prezzo Fisso o Spread CTE (€/kWh o €/Smc)", value=float(c.prezzo_f0_o_smc), format="%.4f")
+        quota_fissa_anno = st.number_input("Commercializzazione CTE (€/anno)", value=float(c.quota_fissa_annua))
+        if tipologia == "Luce":
+            dispacciamento_sim = st.number_input("Dispacciamento ARERA / CTE (€/kWh)", value=float(dispacciamento), format="%.4f")
+            perdite = st.checkbox("Perdite di rete già incluse nella CTE", value=c.perdite_rete_incluse)
+        else:
+            dispacciamento_sim = 0.0
+            perdite = True
+        tipo_sconto = st.selectbox("Tipo Sconto Manuale", ["Nessuno", "Importo fisso nel periodo (€)", "Sconto mensile (€/mese)", "Sconto % sulla Materia Energia/Gas"])
+        valore_sconto = st.number_input("Valore Sconto (€ o %)", value=0.0, step=1.0, min_value=0.0) if tipo_sconto != "Nessuno" else 0.0
+
+    st.markdown("**Dettaglio Economico e Condizioni Contrattuali CTE (Modificabili - verranno stampate sul PDF)**")
+    unita_cte = "kWh" if tipologia == "Luce" else "Smc"
+    indice_rif = f"PUN {indice_applicato:.4f}" if tipologia == "Luce" else f"PSV {indice_applicato:.4f}"
+    nota_perdite = (" (perdite di rete incluse)" if perdite else " + perdite di rete (10%)") if tipologia == "Luce" else ""
+    if tipo_prezzo == "Fisso":
+        formula_auto = f"Prezzo Fisso {prezzo_cte:.4f} EUR/{unita_cte}{nota_perdite} + Quota fissa {quota_fissa_anno:.2f} EUR/anno ({quota_fissa_anno/12.0:.2f} EUR/mese)"
+    else:
+        formula_auto = f"Indicizzato ({indice_rif} + Spread {prezzo_cte:.4f} EUR/{unita_cte}){nota_perdite} + Quota fissa {quota_fissa_anno:.2f} EUR/anno ({quota_fissa_anno/12.0:.2f} EUR/mese)"
+
+    formula_prezzo_txt = st.text_input("Struttura Costi e Formula di Calcolo CTE", value=f"{formula_auto} | {c.formula_prezzo}")
+    cc1, cc2 = st.columns(2)
+    with cc1:
+        durata_condizioni = st.text_input("Durata Condizioni Economiche", value=c.durata_condizioni)
+        penali_recesso = st.text_input("Penali / Recesso Anticipato", value=c.penali_recesso)
+    with cc2:
+        obblighi_vincoli = st.text_input("Obblighi / Modalità richieste (SDD, Web, ecc.)", value=c.obblighi_vincoli)
+        bonus_note = st.text_input("Eventuali Bonus / Sconti", value=c.bonus_note)
+
+    st.divider()
+    st.subheader("4. Risultato Simulazione Comparativa")
+    mantieni_arera = st.checkbox(
+        "🔒 Mantieni Trasporto, Oneri di Sistema e Accise identici alla bolletta attuale (Consigliato: sono tariffe regolamentate ARERA/Stato)",
+        value=True
+    )
+
+    if tipologia == "Luce":
+        prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (indice_applicato + prezzo_cte)
+        moltiplicatore_perdite = 1.0 if perdite else 1.10
+        materia_energia = (consumo * prezzo_effettivo * moltiplicatore_perdite) + (consumo * dispacciamento_sim) + ((quota_fissa_anno / 12.0) * mesi)
+        if mantieni_arera and (att_trasporto + att_oneri + att_accise) > 0:
+            trasporto, oneri, accise = att_trasporto, att_oneri, att_accise
+        else:
+            trasporto = (consumo * trasporto_var_luce) + (potenza * trasporto_pot_luce * mesi) + (trasporto_fissa_luce * mesi)
+            oneri = consumo * oneri_luce
+            kwh_esenti = (150.0 * mesi) if (residente and potenza <= 3.0) else 0.0
+            accise = max(0.0, consumo - kwh_esenti) * 0.0227
+    else:
+        prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (indice_applicato + prezzo_cte)
+        materia_energia = (consumo * prezzo_effettivo) + ((quota_fissa_anno / 12.0) * mesi)
+        if mantieni_arera and (att_trasporto + att_oneri + att_accise) > 0:
+            trasporto, oneri, accise = att_trasporto, att_oneri, att_accise
+        else:
+            trasporto = (consumo * trasporto_var_gas) + (trasporto_fissa_gas * mesi)
+            oneri = consumo * oneri_gas
+            accise = (consumo * 0.044) + (consumo * AMBITI_GAS[ambito_scelto]["addizionale_reg"])
+
+    if tipo_sconto == "Importo fisso nel periodo (€)":
+        sconto_manuale = valore_sconto
+    elif tipo_sconto == "Sconto mensile (€/mese)":
+        sconto_manuale = valore_sconto * mesi
+    elif tipo_sconto == "Sconto % sulla Materia Energia/Gas":
+        sconto_manuale = materia_energia * (valore_sconto / 100.0)
+    else:
+        sconto_manuale = 0.0
+
+    imponibile = max(0.0, materia_energia - sconto_manuale + trasporto + oneri + accise)
+    base_iva_att = att_materia + att_trasporto + att_oneri + att_accise
+    aliquota_iva = (att_iva / base_iva_att) if (att_iva > 0 and base_iva_att > 0) else (0.10 if "domestico" in b.uso.lower() else 0.22)
+    iva = imponibile * aliquota_iva
+    canone_sim = att_canone_rai
+    totale_simulato = imponibile + iva + canone_sim
+
+    differenza_periodo = totale_simulato - tot_attuale
+    risparmio_mensile = (-differenza_periodo / mesi) if mesi > 0 else 0.0
+    risparmio_annuo = risparmio_mensile * 12.0
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Bolletta Attuale", f"{tot_attuale:.2f} €")
+    m2.metric("Bolletta Simulata", f"{totale_simulato:.2f} €", delta=f"{differenza_periodo:+.2f} €", delta_color="inverse")
+    m3.metric("Risparmio Mensile", f"{risparmio_mensile:+.2f} €/mese")
+    m4.metric("Risparmio Annuale", f"{risparmio_annuo:+.2f} €/anno")
+
+    tabella_voci = [
+        {"Voce": "Spesa Materia Energia / Gas", "Attuale": att_materia, "Simulata": materia_energia, "Differenza": materia_energia - att_materia},
+    ]
+    if sconto_manuale > 0:
+        tabella_voci.append({"Voce": "Sconto / Bonus Applicato", "Attuale": 0.0, "Simulata": -sconto_manuale, "Differenza": -sconto_manuale})
+    tabella_voci.extend([
+        {"Voce": "Trasporto e Gestione Contatore", "Attuale": att_trasporto, "Simulata": trasporto, "Differenza": trasporto - att_trasporto},
+        {"Voce": "Oneri di Sistema", "Attuale": att_oneri, "Simulata": oneri, "Differenza": oneri - att_oneri},
+        {"Voce": "Accise e Imposte", "Attuale": att_accise, "Simulata": accise, "Differenza": accise - att_accise},
+        {"Voce": "IVA", "Attuale": att_iva, "Simulata": iva, "Differenza": iva - att_iva},
+    ])
+    if att_canone_rai > 0 or canone_sim > 0:
+        tabella_voci.append({"Voce": "Canone RAI (esente IVA)", "Attuale": att_canone_rai, "Simulata": canone_sim, "Differenza": canone_sim - att_canone_rai})
+
+    st.markdown("**Confronto Dettagliato Voce per Voce (€)**")
+    st.dataframe(
+        tabella_voci,
+        column_config={
+            "Attuale": st.column_config.NumberColumn("Attuale (€)", format="%.2f €"),
+            "Simulata": st.column_config.NumberColumn("Simulata (€)", format="%.2f €"),
+            "Differenza": st.column_config.NumberColumn("Differenza (€)", format="%+.2f €"),
+        },
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.divider()
+    dati_pdf = {
+        "azienda": intestazione_azienda,
+        "consulente_nome": consulente_nome,
+        "consulente_tel": consulente_tel,
+        "consulente_email": consulente_email,
+        "cliente": nome_cliente,
+        "indirizzo": indirizzo_fornitura,
+        "tipologia": tipologia,
+        "periodo": b.periodo_riferimento,
+        "mesi": mesi,
+        "consumo": consumo,
+        "offerta": c.nome_offerta,
+        "tipo_prezzo": tipo_prezzo,
+        "tot_attuale": tot_attuale,
+        "tot_simulato": totale_simulato,
+        "diff_periodo": differenza_periodo,
+        "risparmio_mensile": risparmio_mensile,
+        "risparmio_annuo": risparmio_annuo,
+        "tabella_voci": tabella_voci,
+        "formula_prezzo": formula_prezzo_txt,
+        "durata_condizioni": durata_condizioni,
+        "penali_recesso": penali_recesso,
+        "obblighi_vincoli": obblighi_vincoli,
+        "bonus_note": bonus_note,
+    }
+    pdf_bytes = crea_pdf_report(dati_pdf, logo_attivo)
+    nome_file_pdf = f"Simulazione_{tipologia}_{nome_cliente.replace(' ', '_') if nome_cliente else 'Cliente'}.pdf"
+
+    st.download_button(
+        label="🖨️ Scarica Simulazione Comparativa in PDF",
+        data=pdf_bytes,
+        file_name=nome_file_pdf,
+        mime="application/pdf",
+        type="primary",
+    )
+elif not api_key:
+    st.info("👈 Inserisci la tua Gemini API Key nella barra laterale a sinistra per iniziare.")
