@@ -147,105 +147,113 @@ def crea_pdf_report(dati, logo_path=None):
         return str(txt).replace("€", "EUR").replace("’", "'").replace("“", '"').replace("”", '"').encode("latin-1", "replace").decode("latin-1")
 
     pdf = FPDF()
+    pdf.set_margins(10, 8, 10)
     pdf.add_page()
-    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.set_auto_page_break(auto=False)
 
-    y_start = 12
+    y_start = 8
     contatti_parts = [pulisci(x) for x in [dati.get("azienda"), dati.get("consulente_nome"), dati.get("consulente_tel"), dati.get("consulente_email")] if x]
     riga_consulente = "  |  ".join(contatti_parts)
 
     if logo_path and os.path.exists(logo_path):
-        pdf.image(logo_path, x=12, y=y_start, w=38)
-        pdf.set_xy(55, y_start + 1)
+        pdf.image(logo_path, x=10, y=y_start, w=34)
+        pdf.set_xy(48, y_start)
+        pdf.set_font("Helvetica", "B", 13.5)
+        pdf.set_text_color(20, 60, 120)
+        pdf.cell(152, 6, "SIMULAZIONE COMPARATIVA FORNITURA", ln=True, align="L")
+        pdf.set_x(48)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(90, 90, 90)
+        pdf.cell(152, 4.5, f"Data: {datetime.now().strftime('%d/%m/%Y')}  |  Utenza: {dati['tipologia'].upper()}", ln=True, align="L")
+        if riga_consulente:
+            pdf.set_x(48)
+            pdf.set_font("Helvetica", "B", 8)
+            pdf.set_text_color(40, 40, 40)
+            pdf.multi_cell(152, 4, riga_consulente, align="L")
+        pdf.set_y(max(pdf.get_y() + 2, 24))
+    else:
         pdf.set_font("Helvetica", "B", 15)
         pdf.set_text_color(20, 60, 120)
-        pdf.cell(145, 7, "SIMULAZIONE COMPARATIVA FORNITURA", ln=True, align="L")
-        pdf.set_x(55)
-        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(0, 7, "SIMULAZIONE COMPARATIVA FORNITURA", ln=True, align="C")
+        pdf.set_font("Helvetica", "", 8.5)
         pdf.set_text_color(90, 90, 90)
-        pdf.cell(145, 5, f"Data: {datetime.now().strftime('%d/%m/%Y')}  |  Utenza: {dati['tipologia'].upper()}", ln=True, align="L")
+        pdf.cell(0, 4.5, f"Data: {datetime.now().strftime('%d/%m/%Y')}  |  Utenza: {dati['tipologia'].upper()}", ln=True, align="C")
         if riga_consulente:
-            pdf.set_x(55)
-            pdf.set_font("Helvetica", "B", 8.5)
+            pdf.set_font("Helvetica", "B", 8)
             pdf.set_text_color(40, 40, 40)
-            pdf.multi_cell(145, 4.5, riga_consulente, align="L")
-        pdf.ln(6)
-    else:
-        pdf.set_font("Helvetica", "B", 17)
-        pdf.set_text_color(20, 60, 120)
-        pdf.cell(0, 9, "SIMULAZIONE COMPARATIVA FORNITURA", ln=True, align="C")
-        pdf.set_font("Helvetica", "", 9.5)
-        pdf.set_text_color(90, 90, 90)
-        pdf.cell(0, 5, f"Data: {datetime.now().strftime('%d/%m/%Y')}  |  Utenza: {dati['tipologia'].upper()}", ln=True, align="C")
-        if riga_consulente:
-            pdf.set_font("Helvetica", "B", 9)
-            pdf.set_text_color(40, 40, 40)
-            pdf.cell(0, 5, riga_consulente, ln=True, align="C")
-        pdf.ln(6)
+            pdf.cell(0, 4.5, riga_consulente, ln=True, align="C")
+        pdf.ln(2)
 
     pdf.set_draw_color(200, 210, 225)
     pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-    pdf.ln(5)
+    pdf.ln(2.5)
 
-    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_font("Helvetica", "B", 10.5)
     pdf.set_text_color(0, 0, 0)
-    pdf.cell(0, 8, "1. Riepilogo Fornitura Analizzata", ln=True)
-    pdf.set_font("Helvetica", "", 10)
+    pdf.cell(0, 5.5, "1. Riepilogo Fornitura Analizzata", ln=True)
+    pdf.set_font("Helvetica", "", 8.8)
+
+    riga1 = []
     if dati.get("cliente"):
-        pdf.cell(0, 6, pulisci(f"Cliente / Ragione Sociale: {dati['cliente']}"), ln=True)
+        riga1.append(f"Cliente: {dati['cliente']}")
     if dati.get("cf_piva"):
-        pdf.cell(0, 6, pulisci(f"Codice Fiscale / Partita IVA: {dati['cf_piva']}"), ln=True)
+        riga1.append(f"CF / P.IVA: {dati['cf_piva']}")
+    if riga1:
+        pdf.cell(0, 4.6, pulisci("  |  ".join(riga1)), ln=True)
+
     if dati.get("indirizzo"):
-        pdf.cell(0, 5.5, pulisci(f"Indirizzo di fornitura: {dati['indirizzo']}"), ln=True)
+        pdf.cell(0, 4.6, pulisci(f"Indirizzo di fornitura: {dati['indirizzo']}"), ln=True)
+
     rec_cli = [x for x in [f"Tel: {dati['cliente_tel']}" if dati.get("cliente_tel") else "", f"Email: {dati['cliente_email']}" if dati.get("cliente_email") else ""] if x]
     if rec_cli:
-        pdf.cell(0, 5.5, pulisci("Recapiti cliente: " + "  |  ".join(rec_cli)), ln=True)
+        pdf.cell(0, 4.6, pulisci("Recapiti cliente: " + "  |  ".join(rec_cli)), ln=True)
+
     iban_val = pulisci(dati.get("cliente_iban", "")).strip()
-    pdf.cell(0, 5.5, f"IBAN (Addebito SDD): {iban_val if iban_val else '____________________________________________________'}", ln=True)
+    pdf.cell(0, 4.6, f"IBAN (Addebito SDD): {iban_val if iban_val else '____________________________________________________'}", ln=True)
+
     unita = "kWh" if dati["tipologia"] == "Luce" else "Smc"
-    pdf.cell(0, 5.5, pulisci(f"Periodo fatturato: {dati['periodo']} ({dati['mesi']} mesi)  |  Consumo: {dati['consumo']:.0f} {unita}"), ln=True)
-    pdf.cell(0, 5.5, pulisci(f"Offerta proposta: {dati['offerta']} ({dati['tipo_prezzo']})"), ln=True)
-    pdf.ln(3)
+    pdf.cell(0, 4.6, pulisci(f"Periodo: {dati['periodo']} ({dati['mesi']} mesi)  |  Consumo: {dati['consumo']:.0f} {unita}  |  Offerta: {dati['offerta']} ({dati['tipo_prezzo']})"), ln=True)
+    pdf.ln(2.5)
 
-    pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "2. Sintesi Risparmio Stimato", ln=True)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.cell(0, 5.5, "2. Sintesi Risparmio Stimato", ln=True)
     pdf.set_fill_color(225, 245, 230)
-    pdf.set_font("Helvetica", "B", 11)
-    pdf.cell(63, 12, f"Periodo: {dati['diff_periodo']:+.2f} EUR", border=1, fill=True, align="C")
-    pdf.cell(63, 12, f"Mensile: {dati['risparmio_mensile']:+.2f} EUR/mese", border=1, fill=True, align="C")
-    pdf.cell(64, 12, f"Annuale: {dati['risparmio_annuo']:+.2f} EUR/anno", border=1, fill=True, align="C", ln=True)
-    pdf.ln(6)
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.cell(63, 8.5, f"Periodo: {dati['diff_periodo']:+.2f} EUR", border=1, fill=True, align="C")
+    pdf.cell(63, 8.5, f"Mensile: {dati['risparmio_mensile']:+.2f} EUR/mese", border=1, fill=True, align="C")
+    pdf.cell(64, 8.5, f"Annuale: {dati['risparmio_annuo']:+.2f} EUR/anno", border=1, fill=True, align="C", ln=True)
+    pdf.ln(2.5)
 
-    pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "3. Comparazione Dettagliata Voce per Voce", ln=True)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.cell(0, 5.5, "3. Comparazione Dettagliata Voce per Voce", ln=True)
     pdf.set_fill_color(235, 242, 250)
-    pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(85, 8, "Voce di Spesa", border=1, fill=True)
-    pdf.cell(35, 8, "Attuale", border=1, fill=True, align="R")
-    pdf.cell(35, 8, "Simulata", border=1, fill=True, align="R")
-    pdf.cell(35, 8, "Differenza", border=1, fill=True, align="R", ln=True)
+    pdf.set_font("Helvetica", "B", 8.8)
+    pdf.cell(94, 6, "Voce di Spesa", border=1, fill=True)
+    pdf.cell(32, 6, "Attuale", border=1, fill=True, align="R")
+    pdf.cell(32, 6, "Simulata", border=1, fill=True, align="R")
+    pdf.cell(32, 6, "Differenza", border=1, fill=True, align="R", ln=True)
 
-    pdf.set_font("Helvetica", "", 10)
+    pdf.set_font("Helvetica", "", 8.8)
     for voce in dati["tabella_voci"]:
-        pdf.cell(85, 7, pulisci(voce["Voce"]), border="B")
-        pdf.cell(35, 7, f"{voce['Attuale']:.2f} EUR", border="B", align="R")
-        pdf.cell(35, 7, f"{voce['Simulata']:.2f} EUR", border="B", align="R")
-        pdf.cell(35, 7, f"{voce['Differenza']:+.2f} EUR", border="B", align="R", ln=True)
+        pdf.cell(94, 5.2, pulisci(voce["Voce"]), border="B")
+        pdf.cell(32, 5.2, f"{voce['Attuale']:.2f} EUR", border="B", align="R")
+        pdf.cell(32, 5.2, f"{voce['Simulata']:.2f} EUR", border="B", align="R")
+        pdf.cell(32, 5.2, f"{voce['Differenza']:+.2f} EUR", border="B", align="R", ln=True)
 
-    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_font("Helvetica", "B", 9)
     pdf.set_fill_color(245, 247, 250)
-    pdf.cell(85, 9, "TOTALE BOLLETTA (IVA inclusa)", border="T", fill=True)
-    pdf.cell(35, 9, f"{dati['tot_attuale']:.2f} EUR", border="T", fill=True, align="R")
-    pdf.cell(35, 9, f"{dati['tot_simulato']:.2f} EUR", border="T", fill=True, align="R")
-    pdf.cell(35, 9, f"{dati['diff_periodo']:+.2f} EUR", border="T", fill=True, align="R", ln=True)
+    pdf.cell(94, 6.5, "TOTALE BOLLETTA (IVA inclusa)", border="T", fill=True)
+    pdf.cell(32, 6.5, f"{dati['tot_attuale']:.2f} EUR", border="T", fill=True, align="R")
+    pdf.cell(32, 6.5, f"{dati['tot_simulato']:.2f} EUR", border="T", fill=True, align="R")
+    pdf.cell(32, 6.5, f"{dati['diff_periodo']:+.2f} EUR", border="T", fill=True, align="R", ln=True)
 
-    pdf.ln(3)
+    pdf.ln(2.5)
     pdf.set_x(10)
-    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_font("Helvetica", "B", 10)
     pdf.set_text_color(0, 0, 0)
-    pdf.cell(190, 6.5, "4. Condizioni Contrattuali dell'Offerta Proposta", ln=True)
+    pdf.cell(190, 5, "4. Condizioni Contrattuali dell'Offerta Proposta", ln=True)
     pdf.set_fill_color(248, 249, 252)
-    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_font("Helvetica", "", 7.2)
     for etichetta, chiave in [
         ("Struttura costi e formula CTE", "formula_prezzo"),
         ("Durata condizioni economiche", "durata_condizioni"),
@@ -256,17 +264,17 @@ def crea_pdf_report(dati, logo_path=None):
         val = pulisci(dati.get(chiave, ""))
         if val and val.lower() != "nessuno":
             pdf.set_x(10)
-            pdf.multi_cell(190, 4.8, f"{etichetta}: {val}", border=1, fill=True)
+            pdf.multi_cell(190, 3.6, f"{etichetta}: {val}", border=1, fill=True)
 
-    pdf.ln(3)
+    pdf.ln(2.5)
     pdf.set_x(10)
-    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_font("Helvetica", "B", 9.5)
     pdf.set_text_color(20, 60, 120)
-    pdf.cell(190, 6, "5. Accettazione Preventivo & Trattamento Dati Personali (GDPR)", ln=True)
+    pdf.cell(190, 5, "5. Accettazione Preventivo & Trattamento Dati Personali (GDPR)", ln=True)
 
     pdf.set_x(10)
-    pdf.set_font("Helvetica", "", 7.5)
-    pdf.set_text_color(50, 50, 50)
+    pdf.set_font("Helvetica", "", 6.4)
+    pdf.set_text_color(55, 55, 55)
     az_nome = pulisci(dati.get("azienda") or "Martelius")
     testo_gdpr = (
         f"INFORMATIVA PRIVACY (Art. 13 Reg. UE 2016/679 - GDPR): I dati personali, di contatto e bancari (IBAN) sopra riportati sono trattati da {az_nome}, "
@@ -275,37 +283,37 @@ def crea_pdf_report(dati, logo_path=None):
         "non autorizzati e saranno conservati per il tempo strettamente necessario alle finalita indicate. L'interessato puo esercitare in ogni momento "
         "i diritti di accesso, rettifica, cancellazione e opposizione (artt. 15-22 GDPR) contattando il Titolare del trattamento."
     )
-    pdf.multi_cell(190, 3.6, testo_gdpr, border=1)
+    pdf.multi_cell(190, 3.1, testo_gdpr, border=1)
 
-    pdf.ln(2)
+    pdf.ln(1.5)
     pdf.set_x(10)
-    pdf.set_font("Helvetica", "B", 8)
+    pdf.set_font("Helvetica", "B", 7)
     pdf.set_text_color(0, 0, 0)
     pdf.multi_cell(
-        190, 4,
+        190, 3.4,
         "ACCETTAZIONE: Il/La sottoscritto/a dichiara di aver ricevuto e preso visione della presente simulazione e delle condizioni economiche "
         "dell'offerta indicata, di aver letto l'informativa privacy GDPR e di accettare il preventivo."
     )
 
     pdf.ln(2.5)
-    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_font("Helvetica", "", 8)
     y_firme = pdf.get_y()
     pdf.set_xy(10, y_firme)
-    pdf.cell(90, 5, f"Luogo e Data: _____________________, {datetime.now().strftime('%d/%m/%Y')}", ln=False)
+    pdf.cell(90, 4.5, f"Luogo e Data: _____________________, {datetime.now().strftime('%d/%m/%Y')}", ln=False)
     pdf.set_xy(105, y_firme)
-    pdf.cell(95, 5, "Firma del Cliente per accettazione e consenso GDPR:", ln=True)
+    pdf.cell(95, 4.5, "Firma del Cliente per accettazione e consenso GDPR:", ln=True)
 
-    pdf.ln(6.5)
+    pdf.ln(6)
     y_linee = pdf.get_y()
     pdf.set_xy(10, y_linee)
-    pdf.cell(90, 4.5, "Firma Consulente: __________________________", ln=False)
+    pdf.cell(90, 4, "Firma Consulente: __________________________", ln=False)
     pdf.set_xy(105, y_linee)
-    pdf.cell(95, 4.5, "___________________________________________", ln=True)
+    pdf.cell(95, 4, "___________________________________________", ln=True)
 
     pdf.ln(2)
-    pdf.set_font("Helvetica", "I", 7)
+    pdf.set_font("Helvetica", "I", 6.5)
     pdf.set_text_color(110, 110, 110)
-    pdf.multi_cell(190, 3.5, "Nota tecnica: Simulazione elaborata sulla base dei consumi storici fatturati, delle condizioni economiche dell'offerta selezionata e dei corrispettivi regolamentati ARERA.")
+    pdf.cell(190, 3.5, "Nota tecnica: Simulazione elaborata sulla base dei consumi storici fatturati, delle condizioni economiche dell'offerta selezionata e dei corrispettivi ARERA.", ln=True)
     return bytes(pdf.output())
 
 @st.cache_data(ttl=3600)
