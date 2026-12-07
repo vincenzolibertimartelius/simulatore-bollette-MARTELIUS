@@ -1,0 +1,197 @@
+import streamlit as st
+import os
+import json
+import base64
+from openai import OpenAI
+from pydantic import BaseModel
+from typing import Optional
+
+st.set_page_config(page_title="Simulatore Bollette AI", page_icon="⚡", layout="wide")
+
+# --- MODELLI DATI PER ESTRAZIONE AI ---
+class DatiBolletta(BaseModel):
+    tipologia: str  # "Luce" o "Gas"
+    uso: str  # "Domestico residente", "Domestico non residente", "Altri usi"
+    regione: str
+    periodo_riferimento: str
+    mesi_fatturati: float
+    potenza_kw: float
+    consumo_totale: float  # kWh o Smc
+    consumo_f1: float
+    consumo_f2: float
+    consumo_f3: float
+    consumo_annuo_stimato: float
+    totale_bolletta_attuale: float
+
+class DatiCTE(BaseModel):
+    nome_offerta: str
+    tipo_prezzo: str  # "Fisso" o "Indicizzato"
+    prezzo_f0_o_smc: float  # €/kWh o €/Smc (o spread se indicizzato)
+    prezzo_f1: float
+    prezzo_f2: float
+    prezzo_f3: float
+    quota_fissa_annua: float  # PCV o QVD (€/anno)
+    perdite_rete_incluse: bool  # True se il prezzo già le include, False se va aggiunto il 10%
+
+# --- TABELLE AMBITI REGIONALI GAS (ARERA) ---
+AMBITI_GAS = {
+    "Nord Occidentale (Piemonte, Valle d'Aosta, Liguria)": {"ambito": "Nord Occidentale", "addizionale_reg": 0.0258},
+    "Nord Orientale (Lombardia, Trentino-AA, Veneto, Friuli-VG, Emilia-Romagna)": {"ambito": "Nord Orientale", "addizionale_reg": 0.0258},
+    "Centrale (Toscana, Umbria, Marche)": {"ambito": "Centrale", "addizionale_reg": 0.0310},
+    "Centro-Sud Orientale (Abruzzo, Molise, Puglia, Basilicata)": {"ambito": "Centro-Sud Orientale", "addizionale_reg": 0.0258},
+    "Centro-Sud Occidentale (Lazio, Campania)": {"ambito": "Centro-Sud Occidentale", "addizionale_reg": 0.0310},
+    "Meridionale (Calabria, Sicilia, Sardegna)": {"ambito": "Meridionale", "addizionale_reg": 0.0258},
+}
+
+# --- INTERFACCIA LATERALE ---
+st.sidebar.title("⚙️ Configurazione")
+api_key = st.sidebar.text_input("OpenAI API Key", type="password", placeholder="sk-...")
+
+st.sidebar.subheader("📊 Parametri ARERA / Indici")
+st.sidebar.caption("Aggiorna qui gli indici mensili o i valori trimestrali ARERA:")
+
+with st.sidebar.expander("Parametri Luce (ARERA / PUN)", expanded=False):
+    pun_f0 = st.number_input("PUN Monorario (€/kWh)", value=0.115, format="%.4f")
+    pun_f1 = st.number_input("PUN F1 (€/kWh)", value=0.125, format="%.4f")
+    pun_f2 = st.number_input("PUN F2 (€/kWh)", value=0.118, format="%.4f")
+    pun_f3 = st.number_input("PUN F3 (€/kWh)", value=0.102, format="%.4f")
+    dispacciamento = st.number_input("Dispacciamento PD (€/kWh)", value=0.012, format="%.4f")
+    trasporto_var_luce = st.number_input("Trasporto quota energia (€/kWh)", value=0.011, format="%.4f")
+    trasporto_pot_luce = st.number_input("Trasporto quota potenza (€/kW/mese)", value=1.85, format="%.2f")
+    trasporto_fissa_luce = st.number_input("Trasporto quota fissa (€/mese)", value=1.80, format="%.2f")
+    oneri_luce = st.number_input("Oneri di sistema ASOS+ARIM (€/kWh)", value=0.031, format="%.4f")
+
+with st.sidebar.expander("Parametri Gas (ARERA / PSV)", expanded=False):
+    psv_mese = st.number_input("Indice PSV (€/Smc)", value=0.390, format="%.4f")
+    trasporto_var_gas = st.number_input("Trasporto e distribuzione (€/Smc)", value=0.145, format="%.4f")
+    trasporto_fissa_gas = st.number_input("Trasporto quota fissa (€/mese)", value=6.50, format="%.2f")
+    oneri_gas = st.number_input("Oneri di sistema gas (€/Smc)", value=0.035, format="%.4f")
+
+# --- FUNZIONI AI ---
+def analizza_pdf_openai(file_bytes, prompt, schema_class, client):
+    b64_pdf = base64.b64encode(file_bytes).decode("utf-8")
+    response = client.beta.chat.completions.parse(
+        model="gpt-4o-mini",
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "file", "file": {"filename": "documento.pdf", "file_data": f"data:application/pdf;base64,{b64_pdf}"}}
+                ]
+            }
+        ],
+        response_format=schema_class,
+        temperature=0
+    )
+    return response.choices[0].message.parsed
+
+# --- CORPO PRINCIPALE ---
+st.title("⚡ Simulatore Bollette Luce & Gas")
+
+# Caricamento elenco CTE dalla cartella ./CTE
+cartella_cte = "./CTE"
+os.makedirs(cartella_cte, exist_ok=True)
+files_cte = [f for f in os.listdir(cartella_cte) if f.lower().endswith(".pdf")]
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.subheader("1. Carica Bolletta Cliente")
+    file_bolletta = st.file_uploader("Trascina qui il PDF della bolletta", type=["pdf"])
+
+with col2:
+    st.subheader("2. Seleziona la tua CTE")
+    if files_cte:
+        cte_scelta = st.selectbox("Offerte disponibili nella cartella CTE:", files_cte)
+    else:
+        st.warning("Nessun PDF trovato nella cartella 'CTE'. Inserisci lì i PDF delle tue offerte.")
+        cte_scelta = None
+
+if file_bolletta and cte_scelta and api_key:
+    if st.button("🔍 Analizza Bolletta e CTE con AI", type="primary"):
+        client = OpenAI(api_key=api_key)
+        with st.spinner("Lettura bolletta e analisi CTE in corso..."):
+            prompt_bolletta = (
+                "Estrai i dati dalla bolletta italiana allegata (guarda Bolletta Sintetica e Scontrino dell'energia). "
+                "Indica tipologia ('Luce' o 'Gas'), uso, regione italiana, periodo, numero di mesi fatturati, "
+                "potenza kW (0 se gas), consumo totale fatturato, fasce F1/F2/F3 (0 se monorario o gas), "
+                "consumo annuo stimato e totale bolletta attuale in euro."
+            )
+            st.session_state["dati_bolletta"] = analizza_pdf_openai(file_bolletta.read(), prompt_bolletta, DatiBolletta, client)
+
+            with open(os.path.join(cartella_cte, cte_scelta), "rb") as f_cte:
+                prompt_cte = (
+                    "Estrai le condizioni economiche da questa CTE italiana. Indica nome offerta, "
+                    "tipo_prezzo ('Fisso' o 'Indicizzato'), prezzo_f0_o_smc (prezzo fisso oppure spread se indicizzato), "
+                    "prezzi F1/F2/F3 (se presenti, altrimenti uguali a prezzo_f0_o_smc), quota_fissa_annua (PCV o QVD in €/anno) "
+                    "e perdite_rete_incluse (True se il prezzo già comprende le perdite di rete, False se vanno aggiunte)."
+                )
+                st.session_state["dati_cte"] = analizza_pdf_openai(f_cte.read(), prompt_cte, DatiCTE, client)
+
+# --- REVISIONE E CALCOLO DETERMINISTICO ---
+if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
+    b = st.session_state["dati_bolletta"]
+    c = st.session_state["dati_cte"]
+
+    st.divider()
+    st.subheader("3. Verifica Dati Estratti (Modificabili)")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**Dati Bolletta**")
+        tipologia = st.selectbox("Tipologia", ["Luce", "Gas"], index=0 if b.tipologia.lower() == "luce" else 1)
+        mesi = st.number_input("Mesi fatturati", value=float(b.mesi_fatturati), step=0.5)
+        consumo = st.number_input("Consumo fatturato (kWh o Smc)", value=float(b.consumo_totale))
+        tot_attuale = st.number_input("Totale bolletta attuale (€)", value=float(b.totale_bolletta_attuale))
+        if tipologia == "Luce":
+            potenza = st.number_input("Potenza impegnata (kW)", value=float(b.potenza_kw if b.potenza_kw > 0 else 3.0))
+            residente = st.checkbox("Domestico Residente", value="residente" in b.uso.lower() and "non" not in b.uso.lower())
+        else:
+            ambito_scelto = st.selectbox("Ambito Regionale Gas", list(AMBITI_GAS.keys()))
+
+    with c2:
+        st.markdown(f"**Parametri CTE ({c.nome_offerta})**")
+        tipo_prezzo = st.selectbox("Tipo Tariffa", ["Fisso", "Indicizzato"], index=0 if c.tipo_prezzo.lower() == "fisso" else 1)
+        prezzo_cte = st.number_input("Prezzo Fisso o Spread (€/kWh o €/Smc)", value=float(c.prezzo_f0_o_smc), format="%.4f")
+        quota_fissa_anno = st.number_input("Quota Fissa Commercializzazione (€/anno)", value=float(c.quota_fissa_annua))
+        perdite = st.checkbox("Perdite di rete già incluse (solo Luce)", value=c.perdite_rete_incluse)
+
+    # --- CALCOLO MATEMATICO PURO ---
+    st.divider()
+    st.subheader("4. Risultato Simulazione")
+
+    if tipologia == "Luce":
+        prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (pun_f0 + prezzo_cte)
+        moltiplicatore_perdite = 1.0 if perdite else 1.10
+        materia_energia = (consumo * prezzo_effettivo * moltiplicatore_perdite) + (consumo * dispacciamento) + ((quota_fissa_anno / 12.0) * mesi)
+        trasporto = (consumo * trasporto_var_luce) + (potenza * trasporto_pot_luce * mesi) + (trasporto_fissa_luce * mesi)
+        oneri = consumo * oneri_luce
+
+        # Accise luce (esenzione primi 150 kWh/mese per residente <= 3kW)
+        kwh_esenti = (150.0 * mesi) if (residente and potenza <= 3.0) else 0.0
+        accise = max(0.0, consumo - kwh_esenti) * 0.0227
+
+        imponibile = materia_energia + trasporto + oneri + accise
+        aliquota_iva = 0.10 if "domestico" in b.uso.lower() else 0.22
+        iva = imponibile * aliquota_iva
+        totale_simulato = imponibile + iva
+
+    else:  # GAS
+        prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (psv_mese + prezzo_cte)
+        materia_energia = (consumo * prezzo_effettivo) + ((quota_fissa_anno / 12.0) * mesi)
+        trasporto = (consumo * trasporto_var_gas) + (trasporto_fissa_gas * mesi)
+        oneri = consumo * oneri_gas
+
+        # Accise gas a scaglioni (semplificato su periodo) + addizionale regionale
+        accise = consumo * 0.044
+        addizionale = consumo * AMBITI_GAS[ambito_scelto]["addizionale_reg"]
+
+        imponibile = materia_energia + trasporto + oneri + accise + addizionale
+        iva = imponibile * 0.10  # IVA 10% primi 480 Smc/anno
+        totale_simulato = imponibile + iva
+
+    differenza_periodo = totale_simulato - tot_attuale
+    risparmio_annuo = (-differenza_periodo / mesi) * 12.0 if mesi > 0 else 0.0
+
+    m1, m2, m3 = st.columns(3)
