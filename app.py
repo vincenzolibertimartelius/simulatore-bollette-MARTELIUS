@@ -778,14 +778,14 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     totale_simulato = imponibile + iva + canone_sim
 
     differenza_periodo = totale_simulato - tot_attuale
-    risparmio_mensile = (-differenza_periodo / mesi) if mesi > 0 else 0.0
+    risparmio_mensile = (differenza_periodo / mesi) if mesi > 0 else 0.0
     risparmio_annuo = risparmio_mensile * 12.0
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Bolletta Attuale", f"{tot_attuale:.2f} €")
     m2.metric("Bolletta Simulata", f"{totale_simulato:.2f} €", delta=f"{differenza_periodo:+.2f} €", delta_color="inverse")
-    m3.metric("Risparmio Mensile", f"{risparmio_mensile:+.2f} €/mese")
-    m4.metric("Risparmio Annuale", f"{risparmio_annuo:+.2f} €/anno")
+    m3.metric("Differenza Mensile", f"{risparmio_mensile:+.2f} €/mese")
+    m4.metric("Differenza Annuale", f"{risparmio_annuo:+.2f} €/anno")
 
     tabella_voci = [
         {"Voce": "Spesa Vendita Energia / Gas (Consumi Offerta)", "Attuale": att_materia, "Simulata": vendita_consumi_sim, "Differenza": vendita_consumi_sim - att_materia},
