@@ -204,9 +204,9 @@ def crea_pdf_report(dati, logo_path=None):
     if dati.get("indirizzo"):
         pdf.cell(0, 4.6, pulisci(f"Indirizzo di fornitura: {dati['indirizzo']}"), ln=True)
 
-    rec_cli = [x for x in [f"Tel: {dati['cliente_tel']}" if dati.get("cliente_tel") else "", f"Email: {dati['cliente_email']}" if dati.get("cliente_email") else ""] if x]
-    if rec_cli:
-        pdf.cell(0, 4.6, pulisci("Recapiti cliente: " + "  |  ".join(rec_cli)), ln=True)
+    tel_txt = pulisci(dati.get("cliente_tel", "")).strip() or "____________________"
+    mail_txt = pulisci(dati.get("cliente_email", "")).strip() or "______________________________"
+    pdf.multi_cell(190, 4.6, f"Recapiti cliente: Tel: {tel_txt}  |  Email: {mail_txt}")
 
     iban_val = pulisci(dati.get("cliente_iban", "")).strip()
     pdf.cell(0, 4.6, f"IBAN (Addebito SDD): {iban_val if iban_val else '____________________________________________________'}", ln=True)
