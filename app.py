@@ -206,7 +206,9 @@ def crea_pdf_report(dati, logo_path=None):
 
     tel_txt = pulisci(dati.get("cliente_tel", "")).strip() or "____________________"
     mail_txt = pulisci(dati.get("cliente_email", "")).strip() or "______________________________"
-    pdf.multi_cell(190, 4.6, f"Recapiti cliente: Tel: {tel_txt}  |  Email: {mail_txt}")
+    pdf.set_x(10)
+    pdf.cell(0, 4.6, f"Recapiti cliente: Tel: {tel_txt}  |  Email: {mail_txt}", ln=True)
+    pdf.set_x(10)
 
     iban_val = pulisci(dati.get("cliente_iban", "")).strip()
     pdf.cell(0, 4.6, f"IBAN (Addebito SDD): {iban_val if iban_val else '____________________________________________________'}", ln=True)
@@ -874,6 +876,7 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         }
         registra_su_google_sheets(log_payload)
 
+    st.button("🔄 Aggiorna Anteprima Dati nel PDF", help="Clicca qui dopo aver digitato Email o IBAN per fissarli nel PDF prima del download")
     st.download_button(
         label="🖨️ Scarica Simulazione Comparativa in PDF",
         data=pdf_bytes,
