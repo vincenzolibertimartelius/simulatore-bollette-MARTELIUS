@@ -39,8 +39,10 @@ class DatiBolletta(BaseModel):
     consumo_f3: float
     consumo_annuo_stimato: float
     spesa_materia_attuale: float
+    spesa_quota_fissa_vendita_attuale: float
     spesa_trasporto_attuale: float
     spesa_oneri_attuale: float
+    spesa_quota_potenza_attuale: float
     spesa_accise_attuale: float
     spesa_iva_attuale: float
     canone_rai_attuale: float
@@ -433,17 +435,21 @@ if file_bolletta and cte_scelta and api_key:
         client = genai.Client(api_key=api_key)
         with st.spinner("Lettura bolletta e analisi CTE con Gemini in corso..."):
             prompt_bolletta = (
-                "Estrai tutti i dati dalla bolletta italiana allegata (guarda Bolletta Sintetica e Scontrino dell'energia). "
-                "Indica intestatario (nome e cognome o ragione sociale del cliente), cf_piva (Codice Fiscale o Partita IVA del cliente rilevati in bolletta), tipologia ('Luce' o 'Gas'), uso, regione italiana, indirizzo_fornitura completo (via/piazza, civico, CAP, comune e provincia), periodo, numero di mesi fatturati, "
-                "potenza kW (0 se gas), consumo totale fatturato, fasce F1/F2/F3 (0 se monorario o gas), "
-                "consumo annuo stimato e le singole voci di spesa attuali in euro: "
-                "spesa_materia_attuale, spesa_trasporto_attuale, spesa_oneri_attuale, spesa_accise_attuale, "
-                "spesa_iva_attuale (cerca la voce Totale IVA o Imposta sul valore aggiunto 10% o 22% nel riepilogo fiscale/scontrino energia), canone_rai_attuale (0 se non presente), totale_bolletta_attuale, "
-                "indice_pun_psv_periodo (valore medio in €/kWh del PUN per la luce oppure in €/Smc del PSV per il gas relativo al periodo fatturato), "
-                "tipo_tariffa_attuale ('Fisso', 'Indicizzato' o 'Non specificato'), "
-                "prezzo_unitario_attuale (corrispettivo medio materia energia/gas applicato nella bolletta attuale, 0 se non leggibile), "
-                "commercializzazione_annua_attuale (quota fissa vendita/PCV/QVD attuale riportata su base annua in €/anno, 0 se non leggibile), "
-                "dispacciamento_attuale (corrispettivo di dispacciamento PD applicato dal fornitore attuale in €/kWh per la luce, 0 se gas o non leggibile)."
+                "Analizza visivamente lo SCONTRINO DELL'ENERGIA e il riepilogo fiscale di questa bolletta italiana. "
+                "Separa le voci esattamente in questo modo (in Euro, al netto di IVA): "
+                "1) spesa_materia_attuale: SOLO la quota consumi della vendita energia/gas (materia prima variabile, ESCLUSA la commercializzazione fissa); "
+                "2) spesa_quota_fissa_vendita_attuale: SOLO la quota fissa di vendita / commercializzazione (PCV o QVD) del periodo fatturato; "
+                "3) spesa_trasporto_attuale: la spesa per trasporto, gestione contatore e oneri di sistema (ESCLUSA la quota potenza se separata); "
+                "4) spesa_oneri_attuale: 0 se gia inclusi in spesa_trasporto_attuale, altrimenti gli oneri di sistema separati; "
+                "5) spesa_quota_potenza_attuale: SOLO la quota potenza (kW impegnati) del periodo fatturato per la luce (0 se gas); "
+                "6) spesa_accise_attuale: SOLO l'importo delle accise e addizionali regionali; "
+                "7) spesa_iva_attuale: SOLO l'importo dell'IVA (10% o 22%); "
+                "8) canone_rai_attuale: Canone TV/RAI se addebitato (altrimenti 0); "
+                "9) totale_bolletta_attuale: totale complessivo della bolletta. "
+                "Estrai inoltre: intestatario, cf_piva, tipologia ('Luce' o 'Gas'), uso, regione, indirizzo_fornitura completo, "
+                "periodo_riferimento, mesi_fatturati, potenza_kw, consumo_totale, consumo_f1, consumo_f2, consumo_f3, consumo_annuo_stimato, "
+                "indice_pun_psv_periodo (PUN medio €/kWh o PSV medio €/Smc del periodo), tipo_tariffa_attuale ('Fisso', 'Indicizzato' o 'Non specificato'), "
+                "prezzo_unitario_attuale (€/kWh o €/Smc), commercializzazione_annua_attuale (€/anno), dispacciamento_attuale (€/kWh)."
             )
             st.session_state["dati_bolletta"] = analizza_pdf_gemini(file_bolletta.read(), prompt_bolletta, DatiBolletta, client)
 
@@ -496,15 +502,12 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
         att_pcv_anno = st.number_input("Commercializzazione Attuale (€/anno)", value=float(getattr(b, "commercializzazione_annua_attuale", 0.0)))
         if tipologia == "Luce":
             att_disp = st.number_input("Dispacciamento Attuale in bolletta (€/kWh)", value=float(getattr(b, "dispacciamento_attuale", 0.0)), format="%.4f")
-        att_materia = st.number_input("Spesa Materia Energia/Gas attuale (€)", value=float(b.spesa_materia_attuale))
-        att_trasporto = st.number_input("Trasporto e Contatore attuale (€)", value=float(b.spesa_trasporto_attuale))
-        att_oneri = st.number_input("Oneri di Sistema attuale (€)", value=float(b.spesa_oneri_attuale))
-        att_accise = st.number_input("Accise/Imposte attuali (€)", value=float(b.spesa_accise_attuale))
-        iva_estratta = float(b.spesa_iva_attuale)
-        diff_iva_auto = round(float(b.totale_bolletta_attuale) - (float(b.spesa_materia_attuale) + float(b.spesa_trasporto_attuale) + float(b.spesa_oneri_attuale) + float(b.spesa_accise_attuale) + float(getattr(b, "canone_rai_attuale", 0.0))), 2)
-        if iva_estratta == 0.0 and diff_iva_auto > 0.5:
-            iva_estratta = diff_iva_auto
-        att_iva = st.number_input("IVA attuale (€)", value=iva_estratta)
+        att_materia = st.number_input("1. Spesa Vendita Energia/Gas (Consumi) (€)", value=float(b.spesa_materia_attuale))
+        att_fissa_vendita = st.number_input("2. Quota Fissa Vendita / Comm. attuale (€)", value=float(getattr(b, "spesa_quota_fissa_vendita_attuale", 0.0)))
+        att_trasporto_oneri = st.number_input("3. Trasporto, Contatore e Oneri attuali (€)", value=float(b.spesa_trasporto_attuale + b.spesa_oneri_attuale))
+        att_potenza = st.number_input("4. Quota Potenza attuale (€)", value=float(getattr(b, "spesa_quota_potenza_attuale", 0.0)))
+        att_accise = st.number_input("5. Accise e Imposte attuali (€)", value=float(b.spesa_accise_attuale))
+        att_iva = st.number_input("6. IVA attuale (€)", value=float(b.spesa_iva_attuale))
         att_canone_rai = st.number_input("Canone RAI addebitato (€)", value=float(getattr(b, "canone_rai_attuale", 0.0)))
         tot_attuale = st.number_input("Totale bolletta attuale (€)", value=float(b.totale_bolletta_attuale))
 
@@ -549,55 +552,63 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     st.divider()
     st.subheader("4. Risultato Simulazione Comparativa")
     mantieni_arera = st.checkbox(
-        "🔒 Mantieni Trasporto, Oneri di Sistema e Accise identici alla bolletta attuale (Consigliato: sono tariffe regolamentate ARERA/Stato)",
+        "🔒 Mantieni Trasporto, Oneri, Quota Potenza e Accise identici alla bolletta attuale (Consigliato: sono tariffe regolamentate ARERA/Stato)",
         value=True
     )
+
+    quota_fissa_vendita_sim = (quota_fissa_anno / 12.0) * mesi
 
     if tipologia == "Luce":
         prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (indice_applicato + prezzo_cte)
         moltiplicatore_perdite = 1.0 if perdite else 1.10
-        materia_energia = (consumo * prezzo_effettivo * moltiplicatore_perdite) + (consumo * dispacciamento_sim) + ((quota_fissa_anno / 12.0) * mesi)
-        if mantieni_arera and (att_trasporto + att_oneri + att_accise) > 0:
-            trasporto, oneri, accise = att_trasporto, att_oneri, att_accise
+        vendita_consumi_sim = (consumo * prezzo_effettivo * moltiplicatore_perdite) + (consumo * dispacciamento_sim)
+        if mantieni_arera and (att_trasporto_oneri + att_potenza + att_accise) > 0:
+            trasporto_oneri_sim = att_trasporto_oneri
+            quota_potenza_sim = att_potenza
+            accise = att_accise
         else:
-            trasporto = (consumo * trasporto_var_luce) + (potenza * trasporto_pot_luce * mesi) + (trasporto_fissa_luce * mesi)
-            oneri = consumo * oneri_luce
+            trasporto_oneri_sim = (consumo * trasporto_var_luce) + (trasporto_fissa_luce * mesi) + (consumo * oneri_luce)
+            quota_potenza_sim = potenza * trasporto_pot_luce * mesi
             kwh_esenti = (150.0 * mesi) if (residente and potenza <= 3.0) else 0.0
             accise = max(0.0, consumo - kwh_esenti) * 0.0227
     else:
         prezzo_effettivo = prezzo_cte if tipo_prezzo == "Fisso" else (indice_applicato + prezzo_cte)
-        materia_energia = (consumo * prezzo_effettivo) + ((quota_fissa_anno / 12.0) * mesi)
-        if mantieni_arera and (att_trasporto + att_oneri + att_accise) > 0:
-            trasporto, oneri, accise = att_trasporto, att_oneri, att_accise
+        vendita_consumi_sim = consumo * prezzo_effettivo
+        if mantieni_arera and (att_trasporto_oneri + att_accise) > 0:
+            trasporto_oneri_sim = att_trasporto_oneri
+            quota_potenza_sim = att_potenza
+            accise = att_accise
         else:
-            trasporto = (consumo * trasporto_var_gas) + (trasporto_fissa_gas * mesi)
-            oneri = consumo * oneri_gas
+            trasporto_oneri_sim = (consumo * trasporto_var_gas) + (trasporto_fissa_gas * mesi) + (consumo * oneri_gas)
+            quota_potenza_sim = 0.0
             accise = calcola_accisa_gas(consumo, mesi, ambito_scelto, "domestico" in b.uso.lower())
+
+    materia_tot_sim = vendita_consumi_sim + quota_fissa_vendita_sim
 
     if tipo_sconto == "Importo fisso nel periodo (€)":
         sconto_manuale = valore_sconto
     elif tipo_sconto == "Sconto mensile (€/mese)":
         sconto_manuale = valore_sconto * mesi
     elif tipo_sconto == "Sconto % sulla Materia Energia/Gas":
-        sconto_manuale = materia_energia * (valore_sconto / 100.0)
+        sconto_manuale = materia_tot_sim * (valore_sconto / 100.0)
     else:
         sconto_manuale = 0.0
 
-    imponibile = max(0.0, materia_energia - sconto_manuale + trasporto + oneri + accise)
+    imponibile = max(0.0, materia_tot_sim - sconto_manuale + trasporto_oneri_sim + quota_potenza_sim + accise)
     if regime_iva.startswith("10%"):
         iva = imponibile * 0.10
     elif regime_iva.startswith("22%"):
         iva = imponibile * 0.22
     else:
-        # Gas domestico: 10% sui consumi variabili fino a 480 Smc/anno (40 Smc/mese), 22% su quote fisse ed eccedenza
         soglia_smc = 40.0 * mesi
-        quote_fisse_tot = ((quota_fissa_anno / 12.0) * mesi) + (trasporto_fissa_gas * mesi if not mantieni_arera else 0.0)
+        quote_fisse_tot = quota_fissa_vendita_sim + (trasporto_fissa_gas * mesi if not mantieni_arera else 0.0)
         parte_variabile = max(0.0, imponibile - quote_fisse_tot)
         if consumo <= soglia_smc or consumo <= 0:
             iva = (parte_variabile * 0.10) + (quote_fisse_tot * 0.22)
         else:
             quota_10 = soglia_smc / consumo
             iva = (parte_variabile * quota_10 * 0.10) + (parte_variabile * (1.0 - quota_10) * 0.22) + (quote_fisse_tot * 0.22)
+
     canone_sim = att_canone_rai
     totale_simulato = imponibile + iva + canone_sim
 
@@ -612,14 +623,21 @@ if "dati_bolletta" in st.session_state and "dati_cte" in st.session_state:
     m4.metric("Risparmio Annuale", f"{risparmio_annuo:+.2f} €/anno")
 
     tabella_voci = [
-        {"Voce": "Spesa Materia Energia / Gas", "Attuale": att_materia, "Simulata": materia_energia, "Differenza": materia_energia - att_materia},
+        {"Voce": "Spesa Vendita Energia / Gas (Consumi Offerta)", "Attuale": att_materia, "Simulata": vendita_consumi_sim, "Differenza": vendita_consumi_sim - att_materia},
+        {"Voce": "Quota Fissa Vendita / Commercializzazione", "Attuale": att_fissa_vendita, "Simulata": quota_fissa_vendita_sim, "Differenza": quota_fissa_vendita_sim - att_fissa_vendita},
     ]
     if sconto_manuale > 0:
         tabella_voci.append({"Voce": "Sconto / Bonus Applicato", "Attuale": 0.0, "Simulata": -sconto_manuale, "Differenza": -sconto_manuale})
+    tabella_voci.append(
+        {"Voce": "Trasporto, Gestione Contatore e Oneri di Sistema", "Attuale": att_trasporto_oneri, "Simulata": trasporto_oneri_sim, "Differenza": trasporto_oneri_sim - att_trasporto_oneri}
+    )
+    if tipologia == "Luce" or att_potenza > 0 or quota_potenza_sim > 0:
+        tabella_voci.append(
+            {"Voce": "Quota Potenza (ARERA)", "Attuale": att_potenza, "Simulata": quota_potenza_sim, "Differenza": quota_potenza_sim - att_potenza}
+        )
     tabella_voci.extend([
-        {"Voce": "Trasporto e Gestione Contatore", "Attuale": att_trasporto, "Simulata": trasporto, "Differenza": trasporto - att_trasporto},
-        {"Voce": "Oneri di Sistema", "Attuale": att_oneri, "Simulata": oneri, "Differenza": oneri - att_oneri},
-        {"Voce": "Accisa e IVA (Imposte)", "Attuale": att_accise + att_iva, "Simulata": accise + iva, "Differenza": (accise + iva) - (att_accise + att_iva)},
+        {"Voce": "Accise e Imposte", "Attuale": att_accise, "Simulata": accise, "Differenza": accise - att_accise},
+        {"Voce": "IVA", "Attuale": att_iva, "Simulata": iva, "Differenza": iva - att_iva},
     ])
     if att_canone_rai > 0 or canone_sim > 0:
         tabella_voci.append({"Voce": "Canone RAI (esente IVA)", "Attuale": att_canone_rai, "Simulata": canone_sim, "Differenza": canone_sim - att_canone_rai})
